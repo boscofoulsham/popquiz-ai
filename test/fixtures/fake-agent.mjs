@@ -5,7 +5,8 @@
 // - codex exec prints only the final message on stdout.
 // Behaviour is steered with env vars:
 //   FAKE_LOG      append {argv, prompt} JSON lines here
-//   FAKE_FAIL=1   claude: is_error result; codex: exit 1
+//   FAKE_FAIL=1   claude: is_error result, exit 0; codex: exit 1
+//   FAKE_FAIL=2   claude: is_error result, exit 1 (seen from a real CLI with no login)
 //   FAKE_GARBAGE=1  reply with prose instead of JSON
 import { appendFileSync, readFileSync } from 'node:fs';
 
@@ -51,6 +52,7 @@ if (which === 'claude') {
     session_id: '00000000-0000-0000-0000-000000000000',
     total_cost_usd: 0,
   }));
+  if (process.env.FAKE_FAIL === '2') process.exitCode = 1;
 } else {
   if (process.env.FAKE_FAIL) {
     process.stderr.write('codex: not logged in\n');

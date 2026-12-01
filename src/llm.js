@@ -69,8 +69,11 @@ function run(cmd, args, input, { timeoutMs, env, cwd }) {
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code !== 0) reject(new Error(`${cmd} exited ${code}: ${(err || out).trim().slice(0, 300)}`));
-      else resolve(out);
+      if (code !== 0) {
+        const e = new Error(`${cmd} exited ${code}: ${(err || out).trim().slice(0, 300)}`);
+        e.stdout = out;
+        reject(e);
+      } else resolve(out);
     });
     child.stdin.on('error', () => { /* child exited early; handled by close */ });
     child.stdin.end(input);
@@ -87,10 +90,21 @@ function run(cmd, args, input, { timeoutMs, env, cwd }) {
 export async function callClaudeCli(prompt, opts) {
   const args = ['-p', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--no-session-persistence'];
   if (opts.model) args.push('--model', opts.model);
-  const out = await run('claude', args, prompt, opts);
+  // "When a failure happens inside the run, such as missing authentication,
+  // Claude Code prints the failure as the result on stdout" (headless docs),
+  // with is_error: true, and may exit non-zero. Surface that result text.
+  let out;
+  try {
+    out = await run('claude', args, prompt, opts);
+  } catch (e) {
+    let parsed = null;
+    try { parsed = JSON.parse(e.stdout || ''); } catch { /* not JSON */ }
+    if (parsed && parsed.result) throw new Error(`claude: ${String(parsed.result).slice(0, 200)}`);
+    throw e;
+  }
   let parsed;
   try { parsed = JSON.parse(out); } catch { return out; }
-  if (parsed.is_error) throw new Error(`claude: ${parsed.result || 'unknown error'}`);
+  if (parsed.is_error) throw new Error(`claude: ${String(parsed.result || 'unknown error').slice(0, 200)}`);
   return typeof parsed.result === 'string' ? parsed.result : out;
 }
 

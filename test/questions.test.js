@@ -17,6 +17,9 @@ test('findNullCheck pulls the variable out of common null checks', () => {
   assert.equal(findNullCheck('  const n = limit ?? 10;'), 'limit');
   assert.equal(findNullCheck('  if not rows:'), 'rows');
   assert.equal(findNullCheck('  return a + b;'), null);
+  // a negated call is not a null check
+  assert.equal(findNullCheck('  if (!Array.isArray(list)) {'), null);
+  assert.equal(findNullCheck('  if (!isValid(x)) return;'), null);
 });
 
 test('findEarlyReturn spots an added guard clause', () => {
@@ -24,6 +27,16 @@ test('findEarlyReturn spots an added guard clause', () => {
   const i = findEarlyReturn(cart.hunks[0]);
   assert.ok(i >= 0);
   assert.match(cart.hunks[0].lines[i].text, /item == null/);
+});
+
+test('a guard that is also a null check is asked about once, not twice', () => {
+  const cart = files.find((f) => f.path === 'src/cart.js');
+  const kinds = hunkCandidates(cart, cart.hunks[0]).map((c) => c.kind);
+  assert.ok(kinds.includes('null-check'));
+  assert.ok(!kinds.includes('early-return'));
+  const disc = files.find((f) => f.path === 'src/discounts.js');
+  const dk = hunkCandidates(disc, disc.hunks[0]).map((c) => c.kind);
+  assert.ok(dk.includes('null-check'), '`if (!coupon.active) return sum;`');
 });
 
 test('a hunk that edits two functions yields a question for each', () => {

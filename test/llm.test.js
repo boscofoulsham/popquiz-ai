@@ -62,6 +62,14 @@ test('claude: an is_error result (e.g. not logged in) is an error, not an answer
   await assert.rejects(makeLlm('claude', { env, timeoutMs: 10000 })('x'), /claude: Authentication error/);
 });
 
+test('claude: a non-zero exit with a JSON error shows the error text, not the JSON', async () => {
+  const { env } = withFakes(['claude'], { FAKE_FAIL: '2' });
+  await assert.rejects(makeLlm('claude', { env, timeoutMs: 10000 })('x'), (e) => {
+    assert.equal(e.message, 'claude: Authentication error · This may be a temporary network issue, please try again');
+    return true;
+  });
+});
+
 test('claude: grading round trip', async () => {
   const { env } = withFakes(['claude']);
   const llm = makeLlm('claude', { env, timeoutMs: 10000 });

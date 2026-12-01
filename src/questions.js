@@ -7,7 +7,8 @@ const NULL_CHECK_RES = [
   /([A-Za-z_$][\w$.]*)\s*(?:===?|!==?)\s*(?:null|undefined|nil|None)\b/,
   /\b(?:null|undefined|nil|None)\s*(?:===?|!==?)\s*([A-Za-z_$][\w$.]*)/,
   /\b([A-Za-z_][\w.]*)\s+is\s+(?:not\s+)?None\b/,
-  /\bif\s*\(?\s*!\s*([A-Za-z_$][\w$.]*)\s*\)?/,
+  // `if (!x)` but not `if (!isValid(x))`: the name must not be a call.
+  /\bif\s*\(?\s*!\s*([A-Za-z_$][\w$.]*)(?![\w$.]|\s*\()/,
   /\bif\s+not\s+([A-Za-z_][\w.]*)\s*:/,
   /\b([A-Za-z_$][\w$]*)\?\.[A-Za-z_$]/,
   /\b([A-Za-z_$][\w$.]*)\s*\?\?/,
@@ -54,6 +55,7 @@ export function hunkCandidates(file, hunk) {
   const defs = addedDefinitions(hunk);
   const isNew = (name) => defs.some((d) => d.name === name);
 
+  let nullLine = -1;
   for (let i = 0; i < ls.length; i++) {
     if (ls[i].type !== 'add') continue;
     const v = findNullCheck(ls[i].text);
@@ -64,12 +66,14 @@ export function hunkCandidates(file, hunk) {
         subject: fn,
         text: `What happens${fn ? ` in ${code(fn)}` : ''} if ${code(v)} is null or missing? (${where(file, ls[i].newLine)})`,
       });
+      nullLine = i;
       break;
     }
   }
 
+  // An early return on the null-check line is the same question twice.
   const ei = findEarlyReturn(hunk);
-  if (ei !== -1) {
+  if (ei !== -1 && ei !== nullLine) {
     const fn = subjectAt(hunk, ei);
     out.push({
       kind: 'early-return',
