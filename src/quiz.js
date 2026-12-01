@@ -173,7 +173,7 @@ export async function runHook({ cwd = process.cwd(), env = process.env, deps = {
         if (!r.pass && r.why && r.why !== 'skipped' && r.why !== 'no answer') say(c.dim(`  Q${i + 1}: ${r.why}\n`));
       });
       if (blocked) {
-        say(c.red('popquiz: commit blocked (strict mode). Read `git diff --cached` and commit again for new questions.\n'));
+        say(c.red('popquiz: commit blocked (strict mode). Read `git diff --cached`, then commit again to retry.\n'));
       } else {
         say(c.dim('popquiz: commit allowed (soft mode). Logged to .popquiz/log.jsonl\n'));
       }

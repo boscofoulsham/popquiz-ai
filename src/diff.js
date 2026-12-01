@@ -6,6 +6,8 @@
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
 
 function stripPrefix(p) {
+  // git appends a tab after paths that contain spaces.
+  p = p.replace(/\t.*$/, '');
   if (p === '/dev/null') return null;
   // git quotes paths with unusual characters: "a/some path\twith tab"
   if (p.startsWith('"') && p.endsWith('"')) {
@@ -160,25 +162,34 @@ export function definedName(line) {
   return null;
 }
 
-// Best name for what a hunk changes: a definition inside its added lines,
-// then any definition in its lines, then git's own function-context header.
-export function hunkSubject(hunk) {
-  for (const l of hunk.lines) {
-    if (l.type === 'add') { const n = definedName(l.text); if (n) return n; }
-  }
-  // The nearest definition above the first changed line encloses the change.
-  let enclosing = null;
-  for (const l of hunk.lines) {
-    if (l.type !== 'ctx') break;
-    enclosing = definedName(l.text) || enclosing;
-  }
-  if (enclosing) return enclosing;
-  if (hunk.context) {
-    const n = definedName(hunk.context);
+// Name of the function/class that encloses line `idx` of a hunk: the
+// nearest definition at or above it (ignoring removed lines), then git's
+// own function-context text from the hunk header.
+export function subjectAt(hunk, idx) {
+  for (let i = Math.min(idx, hunk.lines.length - 1); i >= 0; i--) {
+    const l = hunk.lines[i];
+    if (l.type === 'del') continue;
+    const n = definedName(l.text);
     if (n) return n;
   }
+  return hunk.context ? definedName(hunk.context) : null;
+}
+
+// Best name for what a hunk changes: whatever encloses its first change.
+export function hunkSubject(hunk) {
+  const first = hunk.lines.findIndex((l) => l.type !== 'ctx');
+  return subjectAt(hunk, first === -1 ? 0 : first);
+}
+
+// Functions/classes that are new in this hunk: defined on an added line and
+// not on a removed one (a changed signature is an edit, not a new function).
+export function addedDefinitions(hunk) {
+  const out = [];
+  const removed = new Set(hunk.lines.filter((l) => l.type === 'del').map((l) => definedName(l.text)).filter(Boolean));
   for (const l of hunk.lines) {
-    const n = definedName(l.text); if (n) return n;
+    if (l.type !== 'add') continue;
+    const n = definedName(l.text);
+    if (n && !removed.has(n) && !out.some((d) => d.name === n)) out.push({ name: n, line: l.newLine });
   }
-  return null;
+  return out;
 }

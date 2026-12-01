@@ -1,7 +1,7 @@
 // Deterministic questions from a parsed diff. Used when no LLM is configured
 // or the LLM call fails. Same diff in, same questions out.
 
-import { hunkSubject } from './diff.js';
+import { hunkSubject, subjectAt, addedDefinitions } from './diff.js';
 
 const NULL_CHECK_RES = [
   /([A-Za-z_$][\w$.]*)\s*(?:===?|!==?)\s*(?:null|undefined|nil|None)\b/,
@@ -25,18 +25,18 @@ const IF_RE = /^\s*(?:\}?\s*else\s+)?if\b|^\s*guard\b|^\s*unless\b/;
 const RETURN_RE = /^\s*(?:return|raise|throw)\b|[{:]\s*(?:return|raise|throw)\b/;
 
 // An added early exit: `if (...) return x;`, or an added `if` line followed
-// within two lines by an added return/throw.
+// within two lines by an added return/throw. Returns the index of the `if`.
 export function findEarlyReturn(hunk) {
   const ls = hunk.lines;
   for (let i = 0; i < ls.length; i++) {
     const l = ls[i];
     if (l.type !== 'add' || !IF_RE.test(l.text)) continue;
-    if (RETURN_RE.test(l.text.replace(IF_RE, ''))) return l;
+    if (RETURN_RE.test(l.text.replace(IF_RE, ''))) return i;
     for (let j = i + 1; j <= i + 2 && j < ls.length; j++) {
-      if (ls[j].type === 'add' && RETURN_RE.test(ls[j].text)) return l;
+      if (ls[j].type === 'add' && RETURN_RE.test(ls[j].text)) return i;
     }
   }
-  return null;
+  return -1;
 }
 
 function where(file, line) {
@@ -50,51 +50,71 @@ function code(s) {
 // Candidate questions for one hunk, most specific first.
 export function hunkCandidates(file, hunk) {
   const out = [];
-  const subject = hunkSubject(hunk);
-  const inName = subject ? ` in ${code(subject)}` : '';
-  const added = hunk.lines.filter((l) => l.type === 'add');
+  const ls = hunk.lines;
+  const defs = addedDefinitions(hunk);
+  const isNew = (name) => defs.some((d) => d.name === name);
 
-  for (const l of added) {
-    const v = findNullCheck(l.text);
+  for (let i = 0; i < ls.length; i++) {
+    if (ls[i].type !== 'add') continue;
+    const v = findNullCheck(ls[i].text);
     if (v) {
+      const fn = subjectAt(hunk, i);
       out.push({
         kind: 'null-check',
-        text: `What happens${inName} if ${code(v)} is null or missing? (${where(file, l.newLine)})`,
+        subject: fn,
+        text: `What happens${fn ? ` in ${code(fn)}` : ''} if ${code(v)} is null or missing? (${where(file, ls[i].newLine)})`,
       });
       break;
     }
   }
 
-  const early = findEarlyReturn(hunk);
-  if (early) {
-    const fn = subject ? `${code(subject)}` : 'this code';
+  const ei = findEarlyReturn(hunk);
+  if (ei !== -1) {
+    const fn = subjectAt(hunk, ei);
     out.push({
       kind: 'early-return',
-      text: `Why does ${fn} now exit early here, and what would go wrong without it? (${where(file, early.newLine)})`,
+      subject: fn,
+      text: `Why does ${fn ? code(fn) : 'this code'} now exit early at ${where(file, ls[ei].newLine)}, and what would go wrong without it?`,
     });
   }
 
-  if (subject && hunk.added && hunk.removed) {
-    out.push({
-      kind: 'function-changed',
-      text: `Explain the change to ${code(subject)} in ${file.path}. What does it do now that it didn't before?`,
-    });
-  } else if (subject && hunk.added) {
+  // Every existing function this hunk edits (one hunk can span several).
+  const subject = hunkSubject(hunk);
+  const edited = [];
+  for (let i = 0; i < ls.length; i++) {
+    if (ls[i].type === 'ctx') continue;
+    const fn = subjectAt(hunk, i);
+    if (fn && !isNew(fn) && !edited.includes(fn)) edited.push(fn);
+  }
+  if (hunk.added && hunk.removed) {
+    for (const fn of edited) {
+      out.push({
+        kind: 'function-changed',
+        subject: fn,
+        text: `Explain the change to ${code(fn)} in ${file.path}. What does it do now that it didn't before?`,
+      });
+    }
+  }
+  for (const d of defs) {
     out.push({
       kind: 'function-added',
-      text: `What is ${code(subject)} (${file.path}) for, and what calls it?`,
+      subject: d.name,
+      text: `What is ${code(d.name)} (${where(file, d.line)}) for, and what calls it?`,
     });
-  } else if (hunk.removed && !hunk.added) {
-    const line = hunk.lines.find((l) => l.type === 'del');
-    out.push({
-      kind: 'removed',
-      text: `Code was removed${inName} (${file.path}, old line ${line ? line.oldLine : hunk.oldStart}). Why is it safe to remove?`,
-    });
-  } else {
-    out.push({
-      kind: 'hunk',
-      text: `In ${file.path} around line ${hunk.newStart}${inName}, what does this change do, in one or two sentences?`,
-    });
+  }
+  if (!out.length) {
+    if (hunk.removed && !hunk.added) {
+      const line = ls.find((l) => l.type === 'del');
+      out.push({
+        kind: 'removed',
+        text: `Code was removed${subject ? ` from ${code(subject)}` : ''} (${file.path}, old line ${line ? line.oldLine : hunk.oldStart}). Why is it safe to remove?`,
+      });
+    } else {
+      out.push({
+        kind: 'hunk',
+        text: `In ${file.path} around line ${hunk.newStart}${subject ? ` (${code(subject)})` : ''}, what does this change do, in one or two sentences?`,
+      });
+    }
   }
   return out;
 }
@@ -124,6 +144,17 @@ export function selectQuestions(files, count = 3) {
     for (const h of hunks) {
       for (const c of hunkCandidates(f, h)) perFile.push({ ...c, file: f.path, size: h.added + h.removed });
     }
+    // Spread questions over different functions: first question about each
+    // function, then second questions, and so on (order kept otherwise).
+    const seenSubj = new Map();
+    const ranked = perFile.map((c, i) => {
+      const key = c.subject || `#${i}`;
+      const n = seenSubj.get(key) || 0;
+      seenSubj.set(key, n + 1);
+      return { c, n, i };
+    });
+    ranked.sort((a, b) => a.n - b.n || a.i - b.i);
+    perFile.splice(0, perFile.length, ...ranked.map((r) => r.c));
     if (f.status === 'added' || f.status === 'deleted') {
       // For a brand-new or deleted file, keep the file question plus the
       // specific (null/early-return) ones; generic hunk questions repeat it.

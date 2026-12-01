@@ -1,0 +1,86 @@
+diff --git a/docs dir/notes.txt b/docs dir/notes.txt
+index b6fc4c6..95d09f2 100644
+--- a/docs dir/notes.txt	
++++ b/docs dir/notes.txt	
+@@ -1 +1 @@
+-hello
+\ No newline at end of file
++hello world
+\ No newline at end of file
+diff --git a/lib/old_helpers.py b/lib/old_helpers.py
+deleted file mode 100644
+index b15f00a..0000000
+--- a/lib/old_helpers.py
++++ /dev/null
+@@ -1,2 +0,0 @@
+-def slugify(s):
+-    return s.lower().replace(" ", "-")
+diff --git a/lib/users.py b/lib/users.py
+new file mode 100644
+index 0000000..dd4f5bf
+--- /dev/null
++++ b/lib/users.py
+@@ -0,0 +1,5 @@
++def find_user(db, user_id):
++    if user_id is None:
++        return None
++    row = db.get(user_id)
++    return row
+diff --git a/logo.png b/logo.png
+index d0f4c44..26d7b7a 100644
+Binary files a/logo.png and b/logo.png differ
+diff --git a/package-lock.json b/package-lock.json
+new file mode 100644
+index 0000000..9f93f69
+--- /dev/null
++++ b/package-lock.json
+@@ -0,0 +1 @@
++{"lockfileVersion":3,"packages":{"":{"name":"x"}}}
+diff --git a/src/cart.js b/src/cart.js
+index 0390c98..ca4e81a 100644
+--- a/src/cart.js
++++ b/src/cart.js
+@@ -1,14 +1,23 @@
+ import { getPrice } from './prices.js';
++import { applyDiscount } from './discounts.js';
+ 
+ export function addItem(cart, item) {
+-  cart.items.push(item);
++  if (item == null) {
++    return cart;
++  }
++  const existing = cart.items.find((i) => i.sku === item.sku);
++  if (existing) {
++    existing.qty += item.qty;
++  } else {
++    cart.items.push(item);
++  }
+   return cart;
+ }
+ 
+-export function total(cart) {
++export function total(cart, coupon) {
+   let sum = 0;
+   for (const item of cart.items) {
+     sum += getPrice(item.sku) * item.qty;
+   }
+-  return sum;
++  return coupon ? applyDiscount(sum, coupon) : sum;
+ }
+diff --git a/src/discounts.js b/src/discounts.js
+new file mode 100644
+index 0000000..302787d
+--- /dev/null
++++ b/src/discounts.js
+@@ -0,0 +1,7 @@
++export function applyDiscount(sum, coupon) {
++  if (!coupon.active) return sum;
++  if (coupon.percent > 100) {
++    throw new Error('bad coupon');
++  }
++  return Math.round(sum * (100 - coupon.percent)) / 100;
++}
+diff --git a/src/config.js b/src/settings.js
+similarity index 100%
+rename from src/config.js
+rename to src/settings.js
