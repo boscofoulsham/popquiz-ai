@@ -1,0 +1,44 @@
+{
+  "name": "popquiz-ai",
+  "version": "0.1.0",
+  "description": "A git pre-commit hook that asks you 3 short questions about your staged diff before the commit goes through.",
+  "type": "module",
+  "bin": {
+    "popquiz-ai": "bin/popquiz-ai.js"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "git",
+    "pre-commit",
+    "hook",
+    "ai",
+    "code-review",
+    "claude-code",
+    "codex",
+    "comprehension",
+    "quiz",
+    "husky",
+    "lefthook"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boscofoulsham/popquiz-ai.git"
+  },
+  "homepage": "https://github.com/boscofoulsham/popquiz-ai#readme",
+  "bugs": {
+    "url": "https://github.com/boscofoulsham/popquiz-ai/issues"
+  },
+  "author": "Bosco Foulsham",
+  "license": "MIT"
+}
