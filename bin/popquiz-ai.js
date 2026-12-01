@@ -7,6 +7,8 @@ process.stdout.on('error', (e) => {
   throw e;
 });
 
+// Exit as soon as main is done, after flushing output: a stray handle (say a
+// killed agent CLI's pipe) must never keep `git commit` waiting.
 main(process.argv.slice(2)).then((code) => {
-  process.exitCode = code;
+  process.stdout.write('', () => process.stderr.write('', () => process.exit(code)));
 });

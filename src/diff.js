@@ -5,15 +5,34 @@
 
 const HUNK_RE = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@ ?(.*)$/;
 
+// git C-quotes paths with unusual characters ("caf\303\251.js", "a\"b").
+// We run git with core.quotePath=false so non-ASCII stays readable, but
+// quotes, backslashes and control characters are still escaped.
+export function cUnquote(s) {
+  if (!(s.startsWith('"') && s.endsWith('"'))) return s;
+  const body = s.slice(1, -1);
+  const bytes = [];
+  const simple = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 };
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (c !== '\\') { bytes.push(...Buffer.from(c, 'utf8')); continue; }
+    const n = body[i + 1];
+    if (/[0-7]/.test(n)) {
+      bytes.push(parseInt(body.slice(i + 1, i + 4), 8));
+      i += 3;
+    } else {
+      bytes.push(simple[n] ?? n.charCodeAt(0));
+      i += 1;
+    }
+  }
+  return Buffer.from(bytes).toString('utf8');
+}
+
 function stripPrefix(p) {
   // git appends a tab after paths that contain spaces.
   p = p.replace(/\t.*$/, '');
   if (p === '/dev/null') return null;
-  // git quotes paths with unusual characters: "a/some path\twith tab"
-  if (p.startsWith('"') && p.endsWith('"')) {
-    try { p = JSON.parse(p); } catch { p = p.slice(1, -1); }
-  }
-  return p.replace(/^[ab]\//, '');
+  return cUnquote(p).replace(/^[ab]\//, '');
 }
 
 export function parseDiff(text) {
@@ -36,22 +55,25 @@ export function parseDiff(text) {
         added: 0,
         removed: 0,
         hunks: [],
+        raw: [],
       };
       // Fallback path from the header in case there are no ---/+++ lines
       // (pure renames, mode changes, binary files).
-      const m = line.match(/^diff --git (?:"?a\/(.+?)"?) (?:"?b\/(.+?)"?)$/);
-      if (m) { file.oldPath = m[1]; file.path = m[2]; }
+      const m = line.match(/^diff --git ("a\/.*?"|a\/.+?) ("b\/.*"|b\/.+)$/);
+      if (m) { file.oldPath = stripPrefix(m[1]); file.path = stripPrefix(m[2]); }
       files.push(file);
+      file.raw.push(line);
       hunk = null;
       continue;
     }
     if (!file) continue;
+    file.raw.push(line);
 
     if (!hunk) {
       if (line.startsWith('new file mode')) { file.status = 'added'; continue; }
       if (line.startsWith('deleted file mode')) { file.status = 'deleted'; continue; }
-      if (line.startsWith('rename from ')) { file.status = 'renamed'; file.oldPath = line.slice(12); continue; }
-      if (line.startsWith('rename to ')) { file.path = line.slice(10); continue; }
+      if (line.startsWith('rename from ')) { file.status = 'renamed'; file.oldPath = cUnquote(line.slice(12)); continue; }
+      if (line.startsWith('rename to ')) { file.path = cUnquote(line.slice(10)); continue; }
       if (line.startsWith('Binary files ') || line === 'GIT binary patch') { file.binary = true; continue; }
       if (line.startsWith('--- ')) { const p = stripPrefix(line.slice(4)); if (p) file.oldPath = p; continue; }
       if (line.startsWith('+++ ')) { const p = stripPrefix(line.slice(4)); if (p) file.path = p; continue; }
@@ -91,19 +113,27 @@ export function parseDiff(text) {
   for (const f of files) {
     if (f.status === 'deleted' && !f.path) f.path = f.oldPath;
     if (!f.path) f.path = f.oldPath;
+    // drop the empty string left by the diff's trailing newline
+    while (f.raw.length && f.raw[f.raw.length - 1] === '') f.raw.pop();
+    f.raw = f.raw.join('\n') + '\n';
   }
   return files;
 }
 
-// Default files that are noise for a comprehension quiz.
+// Files that are noise for a comprehension quiz, and that are never sent
+// to an LLM: lockfiles, dependencies, build output, generated code.
 export const DEFAULT_IGNORE = [
   'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml',
   'bun.lockb', 'bun.lock', 'Cargo.lock', 'poetry.lock', 'uv.lock', 'Pipfile.lock',
-  'composer.lock', 'Gemfile.lock', 'go.sum', '*.min.js', '*.min.css', '*.map',
-  '*.snap', '.popquiz/**', '.popquiz.json',
+  'composer.lock', 'Gemfile.lock', 'go.sum', 'flake.lock', 'mix.lock', 'Podfile.lock',
+  '*.min.js', '*.min.css', '*.map', '*.snap', '*.lock',
+  '**/node_modules/**', '**/vendor/**', '**/dist/**', '**/build/**', '**/coverage/**',
+  '**/__generated__/**', '*.generated.*', '*.pb.go', '*_pb2.py',
+  '.popquiz/**', '.popquiz.json',
 ];
 
-// Minimal glob: "*" matches within a path segment, "**" across segments.
+// Minimal glob: "*" matches within a path segment, "**" across segments,
+// "**/" matches zero or more leading folders.
 // A pattern without "/" matches the file's basename anywhere in the tree.
 export function globToRegExp(glob) {
   let re = '';
@@ -111,9 +141,8 @@ export function globToRegExp(glob) {
     const c = glob[i];
     if (c === '*') {
       if (glob[i + 1] === '*') {
-        re += '.*';
         i++;
-        if (glob[i + 1] === '/') i++;
+        if (glob[i + 1] === '/') { re += '(?:.*/)?'; i++; } else { re += '.*'; }
       } else {
         re += '[^/]*';
       }
@@ -136,6 +165,29 @@ export function filterFiles(files, ignore = DEFAULT_IGNORE) {
 
 export function countChangedLines(files) {
   return files.reduce((n, f) => n + f.added + f.removed, 0);
+}
+
+// The diff text sent to an LLM: only the kept files (never ignored, binary
+// or lockfile content), within `maxChars`. The budget is shared fairly:
+// small files go in whole, big ones are cut to an equal share of what is
+// left, so one huge file can't push every other change out.
+export function buildPromptDiff(files, maxChars) {
+  const order = files.map((f, i) => ({ i, text: f.raw || '' })).sort((a, b) => a.text.length - b.text.length);
+  const out = new Array(files.length);
+  let remaining = maxChars;
+  let truncated = false;
+  order.forEach((o, k) => {
+    const share = Math.floor(remaining / (order.length - k));
+    if (o.text.length <= share) {
+      out[o.i] = o.text;
+    } else {
+      const note = `[... ${files[o.i].path}: cut at ${share} characters ...]\n`;
+      out[o.i] = o.text.slice(0, Math.max(0, share - note.length - 1)) + '\n' + note;
+      truncated = true;
+    }
+    remaining -= out[o.i].length;
+  });
+  return { text: out.join(''), truncated };
 }
 
 // Names of functions/classes/methods defined on a set of lines, across

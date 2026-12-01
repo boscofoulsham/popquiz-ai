@@ -42,7 +42,7 @@ test('dry run writes nothing', () => {
   assert.ok(!existsSync(join(repo, '.popquiz')));
 });
 
-test('existing hook is kept byte-for-byte as pre-commit.legacy and still runs first', () => {
+test('existing hook is kept byte-for-byte as pre-commit.popquiz-prev and still runs first', () => {
   const { env, repo } = setup();
   const original = '#!/bin/sh\necho "legacy ran" > legacy-ran.txt\nexit 0\n';
   const hook = join(repo, '.git/hooks/pre-commit');
@@ -50,7 +50,7 @@ test('existing hook is kept byte-for-byte as pre-commit.legacy and still runs fi
   chmodSync(hook, 0o755);
 
   init({ cwd: repo, env });
-  assert.equal(readFileSync(join(repo, '.git/hooks/pre-commit.legacy'), 'utf8'), original);
+  assert.equal(readFileSync(join(repo, '.git/hooks/pre-commit.popquiz-prev'), 'utf8'), original);
 
   // Run the installed hook (popquiz itself is not resolvable here, so stub it via PATH).
   const stubDir = join(repo, '.stub');
@@ -78,13 +78,13 @@ test('init twice is a no-op the second time', () => {
   const r = init({ cwd: repo, env });
   assert.equal(r.steps.length, 0);
   assert.equal(readFileSync(join(repo, '.git/hooks/pre-commit'), 'utf8'), before);
-  assert.ok(!existsSync(join(repo, '.git/hooks/pre-commit.legacy')));
+  assert.ok(!existsSync(join(repo, '.git/hooks/pre-commit.popquiz-prev')));
 });
 
-test('refuses when both pre-commit and pre-commit.legacy already exist', () => {
+test('refuses when both pre-commit and pre-commit.popquiz-prev already exist', () => {
   const { env, repo } = setup();
   writeFileSync(join(repo, '.git/hooks/pre-commit'), '#!/bin/sh\n');
-  writeFileSync(join(repo, '.git/hooks/pre-commit.legacy'), '#!/bin/sh\n');
+  writeFileSync(join(repo, '.git/hooks/pre-commit.popquiz-prev'), '#!/bin/sh\n');
   assert.throws(() => init({ cwd: repo, env }), /Not touching either/);
   assert.equal(readFileSync(join(repo, '.git/hooks/pre-commit'), 'utf8'), '#!/bin/sh\n');
 });
@@ -97,11 +97,27 @@ test('respects core.hooksPath', () => {
   assert.ok(!existsSync(join(repo, '.git/hooks/pre-commit')));
 });
 
-test('never overwrites an existing .popquiz.json', () => {
+test('an existing .popquiz.json is left alone unless a flag asks for a change; then only that key changes', () => {
   const { env, repo } = setup();
-  write(repo, '.popquiz.json', '{"mode":"strict"}\n');
-  init({ cwd: repo, env, mode: 'off' });
-  assert.equal(readFileSync(join(repo, '.popquiz.json'), 'utf8'), '{"mode":"strict"}\n');
+  write(repo, '.popquiz.json', '{"mode":"strict","minLines":4}\n');
+  let r = init({ cwd: repo, env });
+  assert.equal(readFileSync(join(repo, '.popquiz.json'), 'utf8'), '{"mode":"strict","minLines":4}\n');
+  assert.equal(r.mode, 'strict');
+  assert.equal(r.minLines, 4);
+  assert.equal(r.provider, 'none');
+  r = init({ cwd: repo, env, mode: 'soft' });
+  assert.deepEqual(JSON.parse(readFileSync(join(repo, '.popquiz.json'), 'utf8')), { mode: 'soft', minLines: 4 });
+  assert.ok(r.steps.some((x) => x.includes('mode: strict -> soft')));
+});
+
+test('without --provider, init never picks an LLM, even when one is installed', () => {
+  const { env, bin } = cleanEnv({ ANTHROPIC_API_KEY: 'k' });
+  writeFileSync(join(bin, 'claude'), '#!/bin/sh\n');
+  chmodSync(join(bin, 'claude'), 0o755);
+  const repo = makeRepo(env);
+  const r = init({ cwd: repo, env });
+  assert.equal(JSON.parse(readFileSync(join(repo, '.popquiz.json'), 'utf8')).provider, 'none');
+  assert.ok(r.notes.some((n) => n.includes('--provider claude')), 'tells you how to opt in');
 });
 
 test('uninstall restores the original hook exactly', () => {
@@ -111,7 +127,7 @@ test('uninstall restores the original hook exactly', () => {
   init({ cwd: repo, env });
   uninstall({ cwd: repo, env });
   assert.equal(readFileSync(join(repo, '.git/hooks/pre-commit'), 'utf8'), original);
-  assert.ok(!existsSync(join(repo, '.git/hooks/pre-commit.legacy')));
+  assert.ok(!existsSync(join(repo, '.git/hooks/pre-commit.popquiz-prev')));
   assert.ok(existsSync(join(repo, '.popquiz.json')), 'settings are kept');
 });
 

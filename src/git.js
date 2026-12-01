@@ -29,8 +29,11 @@ export function gitPath(name, cwd, env) {
 // The staged diff. Inside a hook git exports GIT_INDEX_FILE (e.g. for
 // `git commit -a` or `git commit <paths>`), and we inherit it, so this is
 // exactly what is about to be committed.
+// core.quotePath=false keeps non-ASCII paths readable; explicit prefixes
+// override diff.noprefix / diff.mnemonicPrefix from the user's git config.
 export function stagedDiff(cwd, env) {
-  return git(['diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv', '--find-renames', '-U3'], cwd, env);
+  return git(['-c', 'core.quotePath=false', 'diff', '--cached', '--no-color', '--no-ext-diff', '--no-textconv',
+    '--find-renames', '--src-prefix=a/', '--dst-prefix=b/', '-U3'], cwd, env);
 }
 
 export function currentBranch(cwd, env) {

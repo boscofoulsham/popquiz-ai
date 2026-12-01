@@ -42,7 +42,8 @@ test('review: non-executable existing hook is kept (mode too), not run, and rest
   writeFileSync(hook, '#!/bin/sh\nexit 1\n');
   chmodSync(hook, 0o644);
   assert.equal(cli(['init', '--provider', 'none'], repo, env).status, 0);
-  assert.equal(statSync(join(repo, '.git/hooks/pre-commit.legacy')).mode & 0o777, 0o644);
+  // Builder change (H1): popquiz's chained name is now pre-commit.popquiz-prev.
+  assert.equal(statSync(join(repo, '.git/hooks/pre-commit.popquiz-prev')).mode & 0o777, 0o644);
   const r = commitSync(repo, { ...env, POPQUIZ_ANSWERS: ANSWERS });
   assert.equal(r.status, 0, 'git never ran the non-executable hook, popquiz should not start running it: ' + r.stderr);
   uninstall({ cwd: repo, env });
@@ -58,7 +59,8 @@ test('review: a symlinked hook stays a symlink to the same target, still runs, a
   const hook = join(repo, '.git/hooks/pre-commit');
   symlinkSync('../../scripts/hook.sh', hook);
   assert.equal(cli(['init', '--provider', 'none'], repo, env).status, 0);
-  const legacy = join(repo, '.git/hooks/pre-commit.legacy');
+  // Builder change (H1): popquiz's chained name is now pre-commit.popquiz-prev.
+  const legacy = join(repo, '.git/hooks/pre-commit.popquiz-prev');
   assert.ok(lstatSync(legacy).isSymbolicLink());
   assert.equal(readlinkSync(legacy), '../../scripts/hook.sh');
   assert.equal(readFileSync(join(repo, 'scripts/hook.sh'), 'utf8'), '#!/bin/sh\necho shared-hook-ran >&2\n', 'symlink target untouched');
@@ -130,7 +132,9 @@ test('review FINDING: with a global hooksPath, another repo with no .popquiz.jso
   writeFileSync(join(env.HOME, '.gitconfig'), `[core]\n\thooksPath = ${shared}\n`);
   // Repo A: the user installs popquiz and chooses NO LLM.
   const a = repoWithChange(env);
-  assert.equal(cli(['init', '--provider', 'none'], a, env).status, 0);
+  // Builder change (H3): a shared hooks dir now needs explicit consent.
+  assert.notEqual(cli(['init', '--provider', 'none'], a, env).status, 0, 'refused without --shared-hooks');
+  assert.equal(cli(['init', '--provider', 'none', '--shared-hooks'], a, env).status, 0);
   // Repo B: never opted in to anything.
   const b = repoWithChange(env);
   const r = commitSync(b, { ...env, POPQUIZ_ANSWERS: ANSWERS });

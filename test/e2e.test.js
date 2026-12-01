@@ -27,14 +27,14 @@ function project({ agent = true, mode } = {}) {
   write(repo, 'src/cart.js', BASE_CART);
   git(repo, ['add', '-A'], env);
   git(repo, ['commit', '-q', '-m', 'base'], env);
-  const r = cli(['init', ...(mode ? ['--mode', mode] : [])], repo, env);
+  const r = cli(['init', ...(agent ? ['--provider', 'claude'] : []), ...(mode ? ['--mode', mode] : [])], repo, env);
   assert.equal(r.status, 0, r.stderr);
   git(repo, ['add', '.popquiz.json'], env);
   git(repo, ['commit', '-q', '-m', 'add popquiz config', '--no-verify'], env);
   return { env, repo, head: () => git(repo, ['rev-parse', 'HEAD'], env).trim(), log: () => readJsonl(join(repo, '.popquiz/log.jsonl')), agentCalls: () => readJsonl(env.FAKE_LOG) };
 }
 
-test('e2e: init detects the claude CLI, and a good set of answers commits', () => {
+test('e2e: init --provider claude, and a good set of answers commits', () => {
   const p = project();
   const init = JSON.parse(readFileSync(join(p.repo, '.popquiz.json'), 'utf8'));
   assert.equal(init.provider, 'claude');

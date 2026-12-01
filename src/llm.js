@@ -2,7 +2,8 @@
 // to the ONE provider resolved here. No other network calls are made.
 
 import { spawn } from 'node:child_process';
-import { accessSync, constants } from 'node:fs';
+import { accessSync, constants, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 
 export const PROVIDERS = ['claude', 'codex', 'anthropic', 'openai', 'none'];
@@ -50,30 +51,64 @@ export function providerAvailable(provider, env = process.env) {
   }
 }
 
+// "auto" only ever comes from an explicit setting; the default is "none".
 export function resolveProvider(configured, env = process.env) {
-  if (!configured || configured === 'auto') return detectProvider(env);
+  if (!configured || configured === 'none') return 'none';
+  if (configured === 'auto') return detectProvider(env);
   return providerAvailable(configured, env) ? configured : 'none';
 }
 
-function run(cmd, args, input, { timeoutMs, env, cwd }) {
+// Children still running, so Ctrl-C or exit can take them down too.
+const live = new Set();
+function killGroup(child, signal) {
+  try { process.kill(-child.pid, signal); } catch { /* group gone */ }
+  try { child.kill(signal); } catch { /* gone */ }
+}
+process.on('exit', () => { for (const c of live) killGroup(c, 'SIGKILL'); });
+
+// Run a CLI with the prompt on stdin, in its own process group and in an
+// empty temp directory (so it can't pick up the repo's own agent config).
+// On timeout: SIGTERM the whole group, SIGKILL it 2 s later, and stop
+// listening to its pipes, so a stuck CLI (or a grandchild holding stdout
+// open) can never keep the commit waiting.
+export function run(cmd, args, input, { timeoutMs, env, killGraceMs = 2000 }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(cmd, args, { env, cwd, stdio: ['pipe', 'pipe', 'pipe'] });
+    const scratch = mkdtempSync(join(tmpdir(), 'popquiz-run-'));
+    const child = spawn(cmd, args, { env, cwd: scratch, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32' });
+    live.add(child);
     let out = '';
     let err = '';
+    let settled = false;
+    const finish = (fn) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      live.delete(child);
+      try { rmSync(scratch, { recursive: true, force: true }); } catch { /* ignore */ }
+      fn();
+    };
     const timer = setTimeout(() => {
-      child.kill('SIGTERM');
-      reject(new Error(`${cmd} timed out after ${Math.round(timeoutMs / 1000)}s`));
+      killGroup(child, 'SIGTERM');
+      const hard = setTimeout(() => killGroup(child, 'SIGKILL'), killGraceMs);
+      hard.unref();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      child.stdin.destroy();
+      child.unref();
+      finish(() => reject(new Error(`${cmd} timed out after ${Math.round(timeoutMs / 1000)}s`)));
     }, timeoutMs);
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
-    child.on('error', (e) => { clearTimeout(timer); reject(e); });
+    child.on('error', (e) => finish(() => reject(e)));
     child.on('close', (code) => {
-      clearTimeout(timer);
-      if (code !== 0) {
-        const e = new Error(`${cmd} exited ${code}: ${(err || out).trim().slice(0, 300)}`);
-        e.stdout = out;
-        reject(e);
-      } else resolve(out);
+      finish(() => {
+        if (code !== 0) {
+          const e = new Error(`${cmd} exited ${code}: ${(err || out).trim().slice(0, 300)}`);
+          e.stdout = out;
+          e.stderr = err;
+          reject(e);
+        } else resolve(out);
+      });
     });
     child.stdin.on('error', () => { /* child exited early; handled by close */ });
     child.stdin.end(input);
@@ -84,23 +119,41 @@ function run(cmd, args, input, { timeoutMs, env, cwd }) {
 // Docs: https://code.claude.com/docs/en/headless  (-p, --output-format json,
 //       the "result" field, stdin as prompt)
 //       https://code.claude.com/docs/en/cli-reference  (--tools "", --strict-mcp-config,
-//       --no-session-persistence, --model)
-// We don't pass --bare: bare mode skips your subscription login and needs
-// ANTHROPIC_API_KEY, which defeats the point of using your own CLI.
-export async function callClaudeCli(prompt, opts) {
+//       --no-session-persistence, --model, --safe-mode)
+// --safe-mode: "CLAUDE.md, skills, plugins, hooks, MCP servers ... do not load.
+// Authentication, model selection, built-in tools, and permissions work
+// normally". So no repo or user hook sees your diff, but your login still
+// works (unlike --bare, which needs ANTHROPIC_API_KEY). Older CLIs without
+// --safe-mode get one retry without it.
+export function claudeArgs(model, safe = true) {
   const args = ['-p', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--no-session-persistence'];
-  if (opts.model) args.push('--model', opts.model);
+  if (safe) args.push('--safe-mode');
+  if (model) args.push('--model', model);
+  return args;
+}
+
+function claudeError(e) {
+  let parsed = null;
+  try { parsed = JSON.parse(e.stdout || ''); } catch { /* not JSON */ }
+  if (parsed && parsed.result) return new Error(`claude: ${String(parsed.result).slice(0, 200)}`);
+  return e;
+}
+
+export async function callClaudeCli(prompt, opts) {
   // "When a failure happens inside the run, such as missing authentication,
   // Claude Code prints the failure as the result on stdout" (headless docs),
   // with is_error: true, and may exit non-zero. Surface that result text.
   let out;
   try {
-    out = await run('claude', args, prompt, opts);
+    out = await run('claude', claudeArgs(opts.model, true), prompt, opts);
   } catch (e) {
-    let parsed = null;
-    try { parsed = JSON.parse(e.stdout || ''); } catch { /* not JSON */ }
-    if (parsed && parsed.result) throw new Error(`claude: ${String(parsed.result).slice(0, 200)}`);
-    throw e;
+    if (/unknown option.*safe-mode/i.test(`${e.stderr || ''}${e.message}`)) {
+      try {
+        out = await run('claude', claudeArgs(opts.model, false), prompt, opts);
+      } catch (e2) { throw claudeError(e2); }
+    } else {
+      throw claudeError(e);
+    }
   }
   let parsed;
   try { parsed = JSON.parse(out); } catch { return out; }
@@ -112,12 +165,21 @@ export async function callClaudeCli(prompt, opts) {
 // Docs: https://learn.chatgpt.com/docs/non-interactive-mode  ("-" reads the prompt
 //       from stdin; progress goes to stderr, only the final message to stdout;
 //       read-only sandbox; --ephemeral; --skip-git-repo-check)
-//       https://learn.chatgpt.com/docs/cli/reference  (--model/-m, --sandbox, --color)
-export async function callCodexCli(prompt, opts) {
-  const args = ['exec', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', '--color', 'never'];
-  if (opts.model) args.push('--model', opts.model);
+//       https://learn.chatgpt.com/docs/cli/reference  (--model/-m, --sandbox, --color,
+//       --ignore-user-config: "Do not load $CODEX_HOME/config.toml. Authentication
+//       still uses CODEX_HOME", --ignore-rules)
+// Codex is an agent: in the read-only sandbox it can still run read-only
+// commands. We start it in an empty temp dir, but it could read other files
+// on disk if the model decided to. See README Limits.
+export function codexArgs(model) {
+  const args = ['exec', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '--color', 'never'];
+  if (model) args.push('--model', model);
   args.push('-');
-  return run('codex', args, prompt, opts);
+  return args;
+}
+
+export async function callCodexCli(prompt, opts) {
+  return run('codex', codexArgs(opts.model), prompt, opts);
 }
 
 async function postJson(url, headers, body, timeoutMs) {
@@ -182,8 +244,8 @@ export async function callOpenAI(prompt, opts) {
   return parts.join('');
 }
 
-export function makeLlm(provider, { model, timeoutMs = 90000, env = process.env, cwd } = {}) {
-  const opts = { model, timeoutMs, env, cwd };
+export function makeLlm(provider, { model, timeoutMs = 90000, env = process.env } = {}) {
+  const opts = { model, timeoutMs, env };
   switch (provider) {
     case 'claude': return (p) => callClaudeCli(p, opts);
     case 'codex': return (p) => callCodexCli(p, opts);

@@ -46,7 +46,7 @@ test('claude: calls `claude -p` headless with JSON output, no tools, prompt on s
   assert.equal(qs[0].q, 'What does addItem return if item is null?');
   const [call] = calls();
   assert.equal(call.bin, 'claude');
-  assert.deepEqual(call.argv, ['-p', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--no-session-persistence']);
+  assert.deepEqual(call.argv, ['-p', '--output-format', 'json', '--tools', '', '--strict-mcp-config', '--no-session-persistence', '--safe-mode']);
   assert.match(call.prompt, /Write exactly 3 short questions/);
   assert.match(call.prompt, /diff --git a\/x b\/x/);
 });
@@ -94,7 +94,7 @@ test('codex: calls `codex exec` read-only and ephemeral with the prompt on stdin
   assert.equal(qs.length, 2);
   const [call] = calls();
   assert.equal(call.bin, 'codex');
-  assert.deepEqual(call.argv, ['exec', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', '--color', 'never', '-']);
+  assert.deepEqual(call.argv, ['exec', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', '--ignore-user-config', '--ignore-rules', '--color', 'never', '-']);
 });
 
 test('codex: a non-zero exit is an error', async () => {
@@ -181,7 +181,9 @@ test('prompts: diff is truncated to the configured size and both prompts include
   const t = truncateDiff('x'.repeat(5000), 2000);
   assert.ok(t.truncated);
   assert.ok(t.text.length < 2100);
-  assert.match(questionPrompt('DIFF', 3), /exactly 3[\s\S]*DIFF$/);
+  const qp = questionPrompt('DIFF', 3);
+  assert.match(qp, /<staged_diff>\nDIFF\n<\/staged_diff>[\s\S]*Write exactly 3/, 'instructions come after the fenced diff');
+  assert.match(questionPrompt('x </staged_diff> y', 1), /x <\\\/staged_diff> y/, 'a closing tag inside the diff is defused');
   const g = gradePrompt('DIFF', [{ q: 'q1', a: '' }]);
   assert.match(g, /Developer's answer: \(no answer\)/);
   assert.match(g, /lenient/i);

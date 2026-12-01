@@ -317,13 +317,21 @@ test('review FINDING: an agent committing from a shell that has a tty does not w
   const p = project({ provider: 'none' });
   stageCart(p);
   const env = { ...p.env, CLAUDECODE: '1' };
+  const before = p.head();
   // `sleep` keeps script's stdin open without ever typing anything.
-  const r = await new Promise((resolve) => {
-    const child = spawn('sh', ['-c', 'sleep 60 | script -qec "git commit -m agent" /dev/null'], { cwd: p.repo, env, detached: true, stdio: 'ignore' });
-    const timer = setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } resolve({ timedOut: true }); }, 20000);
-    child.on('close', (status) => { clearTimeout(timer); try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ } resolve({ status, timedOut: false }); });
-  });
-  assert.ok(!r.timedOut, 'commit still waiting on /dev/tty after 20 s; an agent cannot answer');
+  // Builder note: util-linux `script` itself only exits at stdin EOF (checked:
+  // `script -qec "sleep 1" /dev/null < <(sleep 8)` takes 8 s), so waiting for
+  // the process can never finish before `sleep 60`. Wait for the commit
+  // (HEAD moves and the hook logs) instead.
+  const child = spawn('sh', ['-c', 'sleep 60 | script -qec "git commit -m agent" /dev/null'], { cwd: p.repo, env, detached: true, stdio: 'ignore' });
+  const started = Date.now();
+  let done = false;
+  while (Date.now() - started < 20000) {
+    await new Promise((res) => setTimeout(res, 250));
+    if (p.head() !== before && p.log().length) { done = true; break; }
+  }
+  try { process.kill(-child.pid, 'SIGKILL'); } catch { /* gone */ }
+  assert.ok(done, 'commit still waiting on /dev/tty after 20 s; an agent cannot answer');
 });
 
 test('review FINDING: Ctrl-D on the first question does not turn a strict-mode quiz into "internal error, commit allowed"', { skip: !hasScript && 'needs util-linux script' }, () => {

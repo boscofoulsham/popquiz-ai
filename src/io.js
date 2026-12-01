@@ -33,6 +33,10 @@ export function scriptedAsker(json, out = process.stderr) {
   };
 }
 
+// ask(prompt, { idleMs, firstKeyMs }) resolves to the typed line, '' after
+// Ctrl-D (and for every later question), or null when nobody typed for
+// idleMs, or pressed any key within firstKeyMs (used when an agent session
+// is suspected). null means "nobody is there": the quiz is skipped.
 export function terminalAsker(env = process.env) {
   if (process.platform === 'win32') return null;
   let rfd;
@@ -53,6 +57,8 @@ export function terminalAsker(env = process.env) {
   const output = new tty.WriteStream(wfd);
   const rl = readline.createInterface({ input, output, terminal: true });
   let pending = null;
+  let closed = false;
+  let typedEver = false;
   rl.on('SIGINT', () => {
     output.write('\npopquiz: aborted, commit cancelled.\n');
     rl.close();
@@ -61,16 +67,36 @@ export function terminalAsker(env = process.env) {
     process.exit(130);
   });
   rl.on('close', () => {
-    // Ctrl-D: treat the current question as skipped.
+    // Ctrl-D: this question and every later one count as skipped.
+    closed = true;
     if (pending) { const p = pending; pending = null; p(''); }
   });
   return {
     interactive: true,
     color: !env.NO_COLOR && output.hasColors?.(),
     write: (s) => output.write(s),
-    ask: (prompt) => new Promise((resolve) => {
-      pending = resolve;
-      rl.question(prompt, (a) => { pending = null; resolve(a); });
+    ask: (prompt, { idleMs = 0, firstKeyMs = 0 } = {}) => new Promise((resolve) => {
+      if (closed) { resolve(''); return; }
+      const ac = new AbortController();
+      let timer = null;
+      let settled = false;
+      const done = (v) => {
+        if (settled) return;
+        settled = true;
+        pending = null;
+        clearTimeout(timer);
+        input.off('data', onData);
+        resolve(v);
+      };
+      const arm = (ms) => {
+        clearTimeout(timer);
+        if (ms > 0) timer = setTimeout(() => { ac.abort(); done(null); }, ms);
+      };
+      const onData = () => { typedEver = true; arm(idleMs); };
+      pending = done;
+      input.on('data', onData);
+      arm(!typedEver && firstKeyMs > 0 ? firstKeyMs : idleMs);
+      rl.question(prompt, { signal: ac.signal }, (a) => done(a));
     }),
     close: () => {
       rl.close();

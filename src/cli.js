@@ -9,12 +9,13 @@ import { PROVIDERS } from './llm.js';
 const HELP = `popquiz-ai: answer 3 questions about your staged diff before the commit goes through.
 
 Usage:
-  npx popquiz-ai init [--mode soft|strict|off] [--provider auto|claude|codex|anthropic|openai|none]
-                      [--hook git|husky|lefthook] [--dry-run]
+  npx popquiz-ai init [--provider none|claude|codex|anthropic|openai|auto] [--mode soft|strict|off]
+                      [--hook git|husky|lefthook] [--shared-hooks] [--dry-run]
   npx popquiz-ai run          run the quiz now (this is what the hook calls)
   npx popquiz-ai stats [--json]
   npx popquiz-ai uninstall [--dry-run]
 
+No code is sent to any LLM unless you pass --provider (or set it in .popquiz.json).
 Settings live in .popquiz.json. The log lives in .popquiz/log.jsonl and stays out of git.
 Skip once: POPQUIZ_SKIP=1 git commit ...   Skip the hook entirely: git commit --no-verify`;
 
@@ -47,30 +48,34 @@ export async function main(argv, { cwd = process.cwd(), env = process.env, out =
         if (flags.mode && !MODES.includes(flags.mode)) throw new Error(`--mode must be one of ${MODES.join(', ')}`);
         if (flags.provider && flags.provider !== 'auto' && !PROVIDERS.includes(flags.provider)) throw new Error(`--provider must be auto or one of ${PROVIDERS.join(', ')}`);
         if (flags.hook && !['git', 'husky', 'lefthook'].includes(flags.hook)) throw new Error('--hook must be git, husky or lefthook');
-        const provider = flags.provider && flags.provider !== 'auto' ? flags.provider : undefined;
-        const r = init({ cwd, env, dryRun: Boolean(flags['dry-run']), mode: flags.mode, provider, hook: flags.hook });
+        const r = init({
+          cwd, env, dryRun: Boolean(flags['dry-run']), mode: flags.mode, provider: flags.provider, hook: flags.hook,
+          sharedHooks: Boolean(flags['shared-hooks']),
+        });
         print(`popquiz: ${r.dryRun ? 'would install' : 'installing'} into ${r.root} (${r.manager === 'git' ? 'plain git hook' : r.manager})`);
         for (const s of r.steps) print(`  - ${s}`);
         for (const n of r.notes) print(`  ! ${n}`);
         const where = {
-          claude: 'your Claude Code CLI (`claude -p`)',
-          codex: 'your Codex CLI (`codex exec`)',
+          claude: 'your Claude Code CLI (`claude -p --safe-mode`)',
+          codex: 'your Codex CLI (`codex exec`, read-only sandbox)',
           anthropic: 'the Claude API, using ANTHROPIC_API_KEY',
           openai: 'the OpenAI API, using OPENAI_API_KEY',
-          none: 'built-in. No agent CLI or API key found, so questions come from the diff itself and any non-empty answer passes',
-        }[r.provider];
+          auto: 'whichever of claude, codex, ANTHROPIC_API_KEY, OPENAI_API_KEY is found first at commit time',
+          none: 'built-in. Questions come from the diff itself, any non-empty answer passes, and nothing is sent anywhere',
+        }[r.provider] || r.provider;
         print(`\nQuestions and grading: ${where}.`);
-        if (r.provider !== 'none') print('Your staged diff and your answers go there and nowhere else.');
+        if (r.provider !== 'none') print('Your staged diff (minus ignored files) and your answers go there and nowhere else.');
         if (r.dryRun) print('\nDry run: nothing was written. Run again without --dry-run to install.');
-        else print('\nDone. Commit as usual. Diffs under 10 changed lines are skipped (minLines in .popquiz.json).');
+        else print(`\nDone. Commit as usual (mode: ${r.mode}). Commits with fewer than ${r.minLines} changed lines are skipped (minLines in .popquiz.json).`);
         return 0;
       }
       case 'uninstall': {
         const r = uninstall({ cwd, env, dryRun: Boolean(flags['dry-run']) });
-        if (!r.steps.length) print('popquiz: no popquiz hook found. Nothing to do.');
+        if (!r.steps.length && !r.notes.length) print('popquiz: no popquiz hook found. Nothing to do.');
         for (const s of r.steps) print(`  - ${r.dryRun ? '(dry run) ' : ''}${s}`);
+        for (const n of r.notes) print(`  ! ${n}`);
         if (r.kept.length) print(`Kept ${r.kept.join(' and ')} (your settings and log). Delete them yourself if you want.`);
-        return 0;
+        return r.notes.length && !r.steps.length ? 1 : 0;
       }
       case 'run':
         return await runHook({ cwd, env, deps: { stderr: err } });

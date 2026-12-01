@@ -52,7 +52,10 @@ export function project({ agent = true, provider, mode = 'soft', config } = {}) 
   write(repo, 'src/cart.js', BASE_CART);
   git(repo, ['add', '-A'], env);
   git(repo, ['commit', '-q', '-m', 'base'], env);
-  const r = cli(['init', '--mode', mode, ...(provider ? ['--provider', provider] : [])], repo, env);
+  // Builder change (H2): init no longer auto-picks an LLM, so tests that
+  // expect the fake claude to be used now opt in explicitly.
+  const chosen = provider || (agent ? 'claude' : undefined);
+  const r = cli(['init', '--mode', mode, ...(chosen ? ['--provider', chosen] : [])], repo, env);
   if (r.status !== 0) throw new Error(r.stderr);
   if (config) {
     const cur = JSON.parse(readFileSync(join(repo, '.popquiz.json'), 'utf8'));
