@@ -56,6 +56,7 @@ test('filterFiles drops binaries and lockfiles by default', () => {
 
 test('globs: basename patterns, ** and anchored paths', () => {
   assert.ok(isIgnored('a/b/yarn.lock', DEFAULT_IGNORE));
+  assert.ok(isIgnored('.popquiz.json', DEFAULT_IGNORE), 'our own config is never quizzed');
   assert.ok(isIgnored('dist/app.min.js', ['*.min.js']));
   assert.ok(isIgnored('src/gen/x/y.ts', ['src/gen/**']));
   assert.ok(!isIgnored('src/app.js', ['src/gen/**']));

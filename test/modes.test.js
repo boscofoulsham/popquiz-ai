@@ -187,7 +187,14 @@ test('if grading fails after good questions, non-empty answers are accepted', as
 test('no-LLM fallback grading accepts any non-empty answer', () => {
   const g = fallbackGrade([{ a: 'something' }, { a: '' }, { a: 'x' }]);
   assert.deepEqual(g.results.map((r) => r.pass), [true, false, true]);
-  assert.match(g.verdict, /2\/3 answered/);
+  assert.match(g.verdict, /^2\/3 answered\. No LLM checked them/);
+});
+
+test('typing "skip" counts as skipping the question', async () => {
+  const { env, repo, log } = setup({ mode: 'strict', provider: 'none' });
+  const { asker } = scripted(['skip', 'S', 'real answer']);
+  assert.equal(await runHook({ cwd: repo, env, deps: { asker } }), EXIT_BLOCKED, '1 of 3 is below the pass mark');
+  assert.deepEqual(log()[0].questions.map((q) => q.a), ['', '', 'real answer']);
 });
 
 test('provider "none": deterministic questions from the diff, any non-empty answer passes', async () => {

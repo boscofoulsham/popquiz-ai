@@ -60,8 +60,7 @@ export function fallbackGrade(items) {
   const n = results.filter((r) => r.pass).length;
   return {
     results,
-    verdict: n === items.length ? 'All answered. (No LLM configured, so answers were not checked.)'
-      : `${n}/${items.length} answered. (No LLM configured, so answers were not checked.)`,
+    verdict: `${n === items.length ? 'All' : `${n}/${items.length}`} answered. No LLM checked them, so any answer counts.`,
   };
 }
 
@@ -137,12 +136,13 @@ export async function runHook({ cwd = process.cwd(), env = process.env, deps = {
 
     const added = files.reduce((n, f) => n + f.added, 0);
     const removed = files.reduce((n, f) => n + f.removed, 0);
-    say(`\n${c.bold('popquiz')}: ${items.length} question${items.length > 1 ? 's' : ''} about what you're committing (+${added}/-${removed} in ${files.length} file${files.length > 1 ? 's' : ''}). Press Enter to skip one.\n\n`);
+    say(`\n${c.bold('popquiz')}: ${items.length} question${items.length > 1 ? 's' : ''} about what you're committing (+${added}/-${removed} in ${files.length} file${files.length > 1 ? 's' : ''}). Press Enter (or type skip) to skip one.\n\n`);
 
     for (let i = 0; i < items.length; i++) {
       say(`${c.cyan(`${i + 1}/${items.length}`)}  ${items[i].q}\n`);
       const a = await asker.ask(c.bold('> '));
       items[i].a = (a ?? '').trim();
+      if (/^(skip|s)$/i.test(items[i].a)) items[i].a = '';
       say('\n');
     }
 

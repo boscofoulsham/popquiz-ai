@@ -9,7 +9,7 @@ Coding agents write more code than most of us read. Then it gets committed, and 
 ```text
 $ git commit -m 'merge duplicate cart items, add coupons'
 
-popquiz: 3 questions about what you're committing (+12/-3 in 1 file). Press Enter to skip one.
+popquiz: 3 questions about what you're committing (+12/-3 in 1 file). Press Enter (or type skip) to skip one.
 
 1/3  What happens in `addItem` if `item` is null or missing? (src/cart.js:5)
 > it returns the cart unchanged
@@ -20,8 +20,8 @@ popquiz: 3 questions about what you're committing (+12/-3 in 1 file). Press Ente
 3/3  Explain the change to `addItem` in src/cart.js. What does it do now that it didn't before?
 > 
 
-PASS 2/3  2/3 answered. (No LLM configured, so answers were not checked.)
-[main 76c6994] merge duplicate cart items, add coupons
+PASS 2/3  2/3 answered. No LLM checked them, so any answer counts.
+[main 2fd0ae0] merge duplicate cart items, add coupons
  1 file changed, 12 insertions(+), 3 deletions(-)
 
 $ npx popquiz-ai stats
@@ -63,13 +63,13 @@ To remove it: `npx popquiz-ai uninstall` (puts back any hook you had before; kee
 ## How it works
 
 1. `init` installs a pre-commit hook. Plain git gets `.git/hooks/pre-commit` (or wherever `core.hooksPath` points). If you use husky or lefthook, it adds itself there instead. It never overwrites a hook: an existing `pre-commit` is renamed to `pre-commit.legacy` and still runs first, and if it fails, the commit stops there as before.
-2. On commit, the hook reads `git diff --cached`. Lockfiles, minified files, snapshots and binaries don't count.
+2. On commit, the hook reads `git diff --cached`. Lockfiles, minified files, snapshots, binaries and `.popquiz.json` don't count.
 3. It skips the quiz (and logs why) for diffs under `minLines` changed lines, merges, rebases, cherry-picks and reverts, when `CI` is set, and when there's no terminal to ask in.
 4. It writes 3 questions. In order of preference it uses:
    - your own agent CLI: `claude -p --output-format json --tools "" --strict-mcp-config --no-session-persistence` ([Claude Code headless docs](https://code.claude.com/docs/en/headless)) or `codex exec --ephemeral --sandbox read-only --skip-git-repo-check -` ([Codex non-interactive docs](https://learn.chatgpt.com/docs/non-interactive-mode)), with the prompt on stdin and tools off;
    - an API key: `ANTHROPIC_API_KEY` (Messages API, `claude-haiku-5-5`) or `OPENAI_API_KEY` (Responses API, `gpt-6-luna`);
    - no LLM at all: questions built from the diff, such as "what happens if `x` is null" for a new null check, "why does `f` exit early" for a new guard clause, "explain the change to `f`" for the biggest edited functions, and "what is this new file for".
-5. You answer in the terminal. Press Enter to skip a question.
+5. You answer in the terminal. Press Enter (or type `skip`) to skip a question.
 6. The LLM grades the answers against the diff with a lenient rubric (the gist is enough; "I don't know" and wrong answers fail) and prints a one-line verdict. Without an LLM, any non-empty answer passes. By default you need 2 of 3.
 7. Every result goes into `.popquiz/log.jsonl`. `npx popquiz-ai stats` shows your pass rate per week.
 

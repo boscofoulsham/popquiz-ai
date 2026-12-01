@@ -100,7 +100,7 @@ export const DEFAULT_IGNORE = [
   'package-lock.json', 'npm-shrinkwrap.json', 'yarn.lock', 'pnpm-lock.yaml',
   'bun.lockb', 'bun.lock', 'Cargo.lock', 'poetry.lock', 'uv.lock', 'Pipfile.lock',
   'composer.lock', 'Gemfile.lock', 'go.sum', '*.min.js', '*.min.css', '*.map',
-  '*.snap', '.popquiz/**',
+  '*.snap', '.popquiz/**', '.popquiz.json',
 ];
 
 // Minimal glob: "*" matches within a path segment, "**" across segments.
