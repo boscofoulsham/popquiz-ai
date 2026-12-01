@@ -57,12 +57,12 @@ export async function main(argv, { cwd = process.cwd(), env = process.env, out =
           codex: 'your Codex CLI (`codex exec`)',
           anthropic: 'the Claude API, using ANTHROPIC_API_KEY',
           openai: 'the OpenAI API, using OPENAI_API_KEY',
-          none: 'nobody: no LLM found, so popquiz uses built-in questions and accepts any non-empty answer',
+          none: 'built-in. No agent CLI or API key found, so questions come from the diff itself and any non-empty answer passes',
         }[r.provider];
         print(`\nQuestions and grading: ${where}.`);
         if (r.provider !== 'none') print('Your staged diff and your answers go there and nowhere else.');
         if (r.dryRun) print('\nDry run: nothing was written. Run again without --dry-run to install.');
-        else print('\nDone. Your next commit with 10+ changed lines gets a pop quiz.');
+        else print('\nDone. Commit as usual. Diffs under 10 changed lines are skipped (minLines in .popquiz.json).');
         return 0;
       }
       case 'uninstall': {

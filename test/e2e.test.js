@@ -142,7 +142,9 @@ test('e2e: an existing hook is chained, and still runs first', () => {
   git(repo, ['add', 'src/cart.js'], env);
   const r = commit(repo, { ...env, POPQUIZ_ANSWERS: '["a","b","c"]' });
   assert.equal(r.status, 0, r.stderr);
-  assert.ok(r.stderr.indexOf('lint ok') < r.stderr.indexOf('popquiz'), 'legacy hook output comes first');
+  const lint = r.stderr.indexOf('lint ok');
+  assert.ok(lint !== -1, 'legacy hook ran');
+  assert.ok(lint < r.stderr.indexOf('popquiz'), 'legacy hook output comes first');
 });
 
 test('e2e: stats reads the log', () => {
