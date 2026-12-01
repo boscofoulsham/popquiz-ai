@@ -17,11 +17,11 @@ popquiz: 3 questions about what you're committing (+12/-3 in 1 file). Press Ente
 2/3  Explain the change to `total` in src/cart.js. What does it do now that it didn't before?
 > total now takes a coupon and runs it through applyDiscount
 
-3/3  Why does `addItem` now exit early at src/cart.js:5, and what would go wrong without it?
+3/3  Explain the change to `addItem` in src/cart.js. What does it do now that it didn't before?
 > 
 
 PASS 2/3  2/3 answered. (No LLM configured, so answers were not checked.)
-[main de6b92a] merge duplicate cart items, add coupons
+[main 76c6994] merge duplicate cart items, add coupons
  1 file changed, 12 insertions(+), 3 deletions(-)
 
 $ npx popquiz-ai stats
