@@ -298,10 +298,10 @@ export function init({ cwd = process.cwd(), env = process.env, dryRun = false, m
       + `To have it write and grade the questions (your staged diff is then sent to it), run: npx popquiz-ai init --provider ${detected}`);
   }
   if (effective.provider === 'claude') {
-    notes.push('Check that `claude -p` works when logged in (try: echo hi | claude -p). If it fails, every quiz falls back to built-in questions.');
+    notes.push('Check that `claude -p` works on this machine (try: echo hi | claude -p). If it fails, every quiz falls back to built-in questions.');
   }
   if (effective.provider === 'codex') {
-    notes.push('Check that `codex exec` works when logged in (try: echo hi | codex exec -). If it fails, every quiz falls back to built-in questions.');
+    notes.push('Check that `codex exec` works on this machine (try: echo hi | codex exec -). If it fails, every quiz falls back to built-in questions.');
   }
   if ((effective.provider === 'claude' || effective.provider === 'codex') && !which(effective.provider, env)) {
     notes.push(`${effective.provider} is not on PATH right now; until it is, quizzes use built-in questions.`);
