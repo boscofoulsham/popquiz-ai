@@ -58,13 +58,17 @@ export function resolveProvider(configured, env = process.env) {
   return providerAvailable(configured, env) ? configured : 'none';
 }
 
-// Children still running, so Ctrl-C or exit can take them down too.
+// Children still running, and children we gave up on after a timeout. On
+// exit every one of their process groups gets SIGKILL, so a CLI that
+// ignores SIGTERM can't outlive the commit (the 2 s SIGKILL timer below is
+// unref'd and may never fire if we exit first).
 const live = new Set();
+const abandoned = new Set();
 function killGroup(child, signal) {
   try { process.kill(-child.pid, signal); } catch { /* group gone */ }
   try { child.kill(signal); } catch { /* gone */ }
 }
-process.on('exit', () => { for (const c of live) killGroup(c, 'SIGKILL'); });
+process.on('exit', () => { for (const c of [...live, ...abandoned]) killGroup(c, 'SIGKILL'); });
 
 // Run a CLI with the prompt on stdin, in its own process group and in an
 // empty temp directory (so it can't pick up the repo's own agent config).
@@ -88,6 +92,8 @@ export function run(cmd, args, input, { timeoutMs, env, killGraceMs = 2000 }) {
       fn();
     };
     const timer = setTimeout(() => {
+      abandoned.add(child);
+      child.on('exit', () => abandoned.delete(child));
       killGroup(child, 'SIGTERM');
       const hard = setTimeout(() => killGroup(child, 'SIGKILL'), killGraceMs);
       hard.unref();

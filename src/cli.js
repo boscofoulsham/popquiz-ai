@@ -75,6 +75,7 @@ export async function main(argv, { cwd = process.cwd(), env = process.env, out =
         for (const s of r.steps) print(`  - ${r.dryRun ? '(dry run) ' : ''}${s}`);
         for (const n of r.notes) print(`  ! ${n}`);
         if (r.kept.length) print(`Kept ${r.kept.join(' and ')} (your settings and log). Delete them yourself if you want.`);
+        if (r.localProvider) print(`Kept your provider choice (${r.localProvider}). Remove it with: git config --local --unset popquiz.provider`);
         return r.notes.length && !r.steps.length ? 1 : 0;
       }
       case 'run':

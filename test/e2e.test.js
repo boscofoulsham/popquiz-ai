@@ -1,5 +1,6 @@
 // End to end: a real temp repo, the real CLI installing the real hook, and
 // real `git commit` runs. The only fake is the agent CLI (test/fixtures/fake-agent.mjs).
+import { tmp } from './helpers.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, execFileSync } from 'node:child_process';
@@ -21,7 +22,7 @@ function commit(repo, env, args = ['-m', 'change']) {
 function project({ agent = true, mode } = {}) {
   const { env, bin } = cleanEnv();
   if (agent) fakeBin(bin, 'claude', join(FIXTURES, 'fake-agent.mjs'));
-  env.FAKE_LOG = join(mkdtempSync(join(tmpdir(), 'popquiz-e2e-')), 'agent-calls.jsonl');
+  env.FAKE_LOG = join(tmp('popquiz-e2e-'), 'agent-calls.jsonl');
   const repo = makeRepo(env);
   linkLocalInstall(repo);
   write(repo, 'src/cart.js', BASE_CART);

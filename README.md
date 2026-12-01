@@ -43,14 +43,15 @@ npx popquiz-ai init --provider claude
 git add -A && git commit -m "whatever the agent just did"
 ```
 
-Pick the provider yourself: `claude` (your Claude Code CLI), `codex` (your Codex CLI), `anthropic` or `openai` (an API key in `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`), or `none`. Plain `npx popquiz-ai init` means `none`: built-in questions, nothing sent anywhere, and `init` tells you which CLIs or keys it found if you want to switch.
+Pick the provider yourself: `claude` (your Claude Code CLI), `codex` (your Codex CLI), `anthropic` or `openai` (an API key in `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`), or `none`. Your choice is saved for this clone only, with `git config --local popquiz.provider`, never in a file you commit. Plain `npx popquiz-ai init` means `none`: built-in questions, nothing sent anywhere, and `init` tells you which CLIs or keys it found if you want to switch.
 
 `init` tells you what it did and where your code will go (real output):
 
 ```text
-popquiz: installing into /tmp/readme/my-app (plain git hook)
+popquiz: installing into /tmp/tmp.puWSBhN49Y/my-app (plain git hook)
   - write .git/hooks/pre-commit
-  - write .popquiz.json (mode: soft, provider: claude)
+  - write .popquiz.json (mode: soft, suggested provider: claude)
+  - choose provider claude for this clone (git config --local popquiz.provider claude)
   - create .popquiz/ for the local log (it ignores itself, your .gitignore is not touched)
   ! Check that `claude -p` works on this machine (try: echo hi | claude -p). If it fails, every quiz falls back to built-in questions.
 
@@ -60,18 +61,18 @@ Your staged diff (minus ignored files) and your answers go there and nowhere els
 Done. Commit as usual (mode: soft). Commits with fewer than 10 changed lines are skipped (minLines in .popquiz.json).
 ```
 
-Add `--dry-run` to see the plan without writing anything. Installing popquiz (locally or globally) keeps commits fast; without it the hook falls back to `npx --yes popquiz-ai@<this version>`, which needs the network the first time. If you install it locally, make sure `node_modules/` is in `.gitignore` (`init` warns if it isn't). Needs Node 18+ and git.
+Add `--dry-run` to see the plan without writing anything. Install popquiz (locally or globally) as shown: it keeps commits fast. Without it, the hook falls back to `npx --yes popquiz-ai@<this version>`, gives that 8 seconds to find or download the package, then skips the quiz for that commit. If you install it locally, make sure `node_modules/` is in `.gitignore` (`init` warns if it isn't). Needs Node 18+ and git.
 
-To remove it: `npx popquiz-ai uninstall`. It puts back any hook you had before and keeps your settings and log. If you edited popquiz's hook, it leaves the hook alone and tells you what to delete.
+To remove it: `npx popquiz-ai uninstall`. It puts back any hook you had before (also if popquiz's own hook was already deleted or replaced by another tool) and keeps your settings and log. If you edited popquiz's hook, it leaves the hook alone and tells you what to delete.
 
 ## How it works
 
 1. `init` installs a pre-commit hook. Plain git gets `.git/hooks/pre-commit` (or wherever `core.hooksPath` points, if that's inside the repo). husky and lefthook users get a block in their own config instead. It never overwrites a hook: an existing `pre-commit` is renamed to `pre-commit.popquiz-prev` and still runs first, and if it fails, the commit stops there as before.
-   - Using the [pre-commit framework](https://pre-commit.com)? popquiz leaves its hook alone and prints a `repo: local` entry for `.pre-commit-config.yaml`. If you run `pre-commit install` after popquiz, that works too: the hook guards against running itself twice.
+   - Using the [pre-commit framework](https://pre-commit.com)? popquiz leaves its hook alone and prints a `repo: local` entry for `.pre-commit-config.yaml`; it fails open like the git hook. If you run `pre-commit install` after popquiz instead, that works too (pre-commit chains to popquiz), and `init` won't ask you to add a second entry.
    - A global `core.hooksPath` (shared by all your repos) is only used with `--shared-hooks`, and `init` says so.
 2. On commit, the hook reads `git diff --cached`. Lockfiles, `node_modules/`, `vendor/`, `dist/`, `build/`, `coverage/`, generated and minified files, snapshots, binaries, `.popquiz.json` and your own `ignore` globs don't count and are never sent.
-3. It skips the quiz (prints one line, logs why) for diffs under `minLines` changed lines, merges, rebases, cherry-picks and reverts, when `CI` is set, when there's no terminal to ask in, and when a coding agent is committing (see Limits).
-4. It writes 3 questions with the provider you chose:
+3. It skips the quiz (prints one line, logs why) for diffs under `minLines` changed lines, merges, rebases, cherry-picks and reverts, when `CI` is set, when there's no terminal to ask in, when the commit runs from a background job (say `git gui &`), and when a coding agent is committing (see Limits).
+4. It writes 3 questions with the provider you chose on this machine:
    - `claude`: `claude -p --output-format json --tools "" --strict-mcp-config --no-session-persistence --safe-mode` ([headless docs](https://code.claude.com/docs/en/headless), [CLI reference](https://code.claude.com/docs/en/cli-reference)). `--safe-mode` means your CLAUDE.md, hooks, plugins and MCP servers don't load, but your login still works.
    - `codex`: `codex exec --ephemeral --sandbox read-only --skip-git-repo-check --ignore-user-config --ignore-rules -` ([non-interactive docs](https://learn.chatgpt.com/docs/non-interactive-mode), [CLI reference](https://learn.chatgpt.com/docs/cli/reference)).
    - Both run in an empty temp folder with the prompt on stdin, and are killed (whole process group) if they pass `timeoutSeconds`.
@@ -83,7 +84,7 @@ To remove it: `npx popquiz-ai uninstall`. It puts back any hook you had before a
 
 If the LLM call fails or times out, popquiz falls back to the built-in questions or accepts non-empty answers, and says so. If popquiz itself crashes or can't start (no node, offline `npx`), the commit goes through with a warning. Only a failed quiz in `strict` mode, or Ctrl-C, stops a commit. It's meant to slow you down a little, not to break your git.
 
-Overhead, measured on the Linux build machine (median of 9 commits, local install, `provider: none`): a plain `git commit` took 104 ms; with the hook, a skipped tiny commit took 286 ms and a full 3-question quiz with scripted answers took 266 ms, so about 0.2 s before any LLM time. LLM calls add whatever your provider takes; that wasn't measurable here.
+Overhead, measured on the Linux build machine (median of 9 commits, local install, provider `none`): a plain `git commit` took 143 ms; with the hook, a skipped tiny commit took 357 ms and a full 3-question quiz with scripted answers took 410 ms, so roughly 0.2 to 0.3 s before any LLM time. LLM calls add whatever your provider takes; that wasn't measurable here.
 
 ## Modes
 
@@ -97,9 +98,11 @@ Set it in `.popquiz.json`, with `init --mode strict`, or for one commit with `PO
 
 ## Where your code goes
 
-Nowhere, unless you name a provider with `--provider` or in `.popquiz.json`. Then only to that one provider, and only when a quiz actually runs: the staged diff (minus ignored files, cut to fit 30,000 characters, shared fairly between files) when writing questions, then the diff plus your answers when grading. Nothing is sent when the quiz is skipped, in `off` mode, or with `provider: "none"`. No telemetry, no other network calls. The one exception is the hook fetching popquiz itself with `npx --yes popquiz-ai@<version>` if you haven't installed it.
+Nowhere, unless you choose a provider on this machine with `npx popquiz-ai init --provider X`. That writes `git config --local popquiz.provider X`, which lives in your clone's `.git/config` and is never committed. Then your code goes only to that one provider, and only when a quiz actually runs: the staged diff (minus ignored files, cut to fit 30,000 characters, shared fairly between files) when writing questions, then the diff plus your answers when grading. Nothing is sent when the quiz is skipped, in `off` mode, or with provider `none`. No telemetry, no other network calls. The one exception is the hook fetching popquiz itself with `npx --yes popquiz-ai@<version>` if you haven't installed it.
 
-The hook is shared by every branch and worktree, but `.popquiz.json` is a file in your checkout. On a branch or worktree that doesn't have it, popquiz uses the built-in questions and sends nothing. If your chosen provider goes missing (say a teammate doesn't have `claude`), it also falls back to built-in questions. It never picks a different provider on its own; `"provider": "auto"` (first of claude, codex, Anthropic key, OpenAI key) works only if you write it yourself.
+A `.popquiz.json` that someone else committed can only suggest a provider. popquiz mentions the suggestion ("this repo suggests claude ... npx popquiz-ai init --provider claude") and uses built-in questions until you choose. The same goes for `"provider": "auto"` in the file. `POPQUIZ_PROVIDER` in your own environment also counts as choosing.
+
+The hook is shared by every branch and worktree, but `.popquiz.json` is a file in your checkout. On a branch or worktree that doesn't have it, popquiz uses the built-in questions and sends nothing. If your chosen provider goes missing, it also falls back to built-in questions. It never picks a different provider on its own.
 
 The log stays on your machine: `.popquiz/` contains its own `.gitignore` (`*`), so it's never committed and your `.gitignore` isn't edited.
 
@@ -110,36 +113,37 @@ The log stays on your machine: `.popquiz/` contains its own `.gitignore` (`*`), 
 | key | default | what it does |
 | --- | --- | --- |
 | `mode` | `"soft"` | `soft`, `strict` or `off` |
-| `provider` | `"none"` | `none`, `claude`, `codex`, `anthropic`, `openai`, or `auto` |
+| `provider` | `"none"` | a suggestion for your team only; what's used is `git config --local popquiz.provider` (`none`, `claude`, `codex`, `anthropic`, `openai`, `auto`), set by `init --provider` |
 | `model` | provider default | passed as `--model` to the CLIs, or as the API model |
 | `questions` | `3` | 1 to 5 |
 | `passMark` | `2` | answers that must pass |
 | `minLines` | `10` | skip diffs with fewer changed lines |
 | `maxDiffChars` | `30000` | most diff text sent per call |
-| `timeoutSeconds` | `90` | per LLM call |
-| `answerTimeoutSeconds` | `300` | no keypress for this long and the quiz is skipped |
+| `timeoutSeconds` | `90` | per LLM call (at most 600) |
+| `answerTimeoutSeconds` | `120` | no keypress for this long and the quiz is skipped (at most 600) |
 | `agentWaitSeconds` | `10` | in a shell that looks like an agent's, how long to wait for a first keypress |
 | `agentEnv` | `[]` | extra environment variable names that mean "an agent is committing" |
 | `ignore` | `[]` | extra globs to leave out of the quiz and out of what is sent, e.g. `["src/generated/**"]` |
 | `ignoreDefaults` | `true` | `false` stops skipping lockfiles, `node_modules/`, `dist/`, `build/` and so on |
 
-`init --mode` / `--provider` on an existing `.popquiz.json` change only those keys and say so.
+`init --mode` on an existing `.popquiz.json` changes only that key and says so. `init --provider` changes only your local git config, not the shared file.
 
 Environment: `POPQUIZ_MODE`, `POPQUIZ_PROVIDER`, `POPQUIZ_MODEL`, `POPQUIZ_MIN_LINES` override the file. `POPQUIZ_SKIP=1` skips one commit (logged). `POPQUIZ_AGENT=1` marks a shell as an agent's. `ANTHROPIC_BASE_URL` / `OPENAI_BASE_URL` point the API calls at a proxy. `POPQUIZ_ANSWERS='["a","b","c"]'` feeds scripted answers instead of asking, which is how the tests drive real `git commit` runs.
 
 ## Limits
 
 - **It's a speed bump, not a lock.** `git commit --no-verify` skips it, and so does anything else that skips hooks.
-- **It needs a person at a terminal.** Git gives hooks no stdin, so popquiz opens `/dev/tty`, like lefthook's `interactive` option. GUI git clients, IDE commit buttons and cron jobs have no terminal, so those commits are skipped and logged as `no-tty`. On Windows the quiz always skips for the same reason (not tested there).
-- **Agent detection is a heuristic.** Inside a Claude Code tool call, `CLAUDE_CODE_CHILD_SESSION=1` is set ([env-vars docs](https://code.claude.com/docs/en/env-vars)) and the quiz is skipped. `CLAUDECODE=1` is also set in IDE terminals where a person may be typing, and `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` and `GEMINI_CLI` are seen in practice but not documented, so with those popquiz waits `agentWaitSeconds` (10 s) for a first keypress, then skips. Other agents: add their variable to `agentEnv`, or rely on the 5-minute `answerTimeoutSeconds`. Every skip is logged, but in `strict` mode it does mean an unanswered quiz lets the commit through.
+- **It needs a person at a terminal.** Git gives hooks no stdin, so popquiz opens `/dev/tty`, like lefthook's `interactive` option. GUI git clients, IDE commit buttons and cron jobs have no terminal, so those commits are skipped and logged as `no-tty`. A commit from a background job that still owns the terminal (`git gui &`) is skipped as `background` before popquiz touches the terminal (it checks the terminal's foreground process group, like `ps -o tpgid=`); otherwise the kernel would stop the job. On Windows the quiz always skips (not tested there).
+- **Agent detection is a heuristic.** Inside a Claude Code tool call, `CLAUDE_CODE_CHILD_SESSION=1` is set ([env-vars docs](https://code.claude.com/docs/en/env-vars)) and the quiz is skipped. `CLAUDECODE=1` is also set in IDE terminals where a person may be typing, and `AI_AGENT`, `CODEX_SANDBOX`, `CODEX_SANDBOX_NETWORK_DISABLED` and `GEMINI_CLI` are seen in practice but not documented, so with those popquiz waits `agentWaitSeconds` (10 s) for a first keypress, then skips. Other agents: add their variable to `agentEnv`, or rely on the 2-minute `answerTimeoutSeconds`. Every skip is logged, but in `strict` mode it does mean an unanswered quiz lets the commit through.
 - **Codex is an agent, not a plain model call.** Even read-only and started in an empty folder, `codex exec` can run read-only commands, so it could read files outside the diff if the model chose to. `claude` runs with tools off. The API providers only ever get the prompt.
 - **Grading is an LLM's opinion.** It's lenient on purpose and can be wrong in both directions. Without an LLM, answers aren't checked at all; you're only made to look at the diff.
 - **What was checked against real tools, and what wasn't.** Claude Code flags (including `--safe-mode`) were checked against the docs and the installed CLI (v2.1.333 accepts them and returns the documented JSON), but no logged-in account was available while building this, so no real question has been generated through it yet. Codex flags come from its docs only; `codex` wasn't installed. The Anthropic and OpenAI calls follow the current API docs (Anthropic version header `2026-10-21`) and are tested against a local mock server, not the live APIs. Default model IDs are correct as of December 2026; set `model` if they move. The pre-commit framework cases were tested with pre-commit 4.7.0.
-- **Speed.** Each quiz makes two LLM calls (questions, then grading), and through an agent CLI that includes its start-up time. Without a local or global install, the `npx` fallback adds a package lookup to every commit; the review measured 6 s for it before the package was published.
+- **Speed.** Each quiz makes two LLM calls (questions, then grading), and through an agent CLI that includes its start-up time. Without a local or global install, the `npx` fallback adds a package lookup to every commit (the review measured 6 s for it before the package was published), capped at 8 s, after which that commit skips the quiz.
 - If `claude` is installed but not logged in, every quiz prints its error and falls back to built-in questions. `init` reminds you to check `echo hi | claude -p`.
 - Function names in the built-in questions come from regexes covering JS/TS, Python, Go, Rust, Ruby, Java/C#-style code. Other languages get file-and-line questions.
 - Very big diffs are cut to fit `maxDiffChars`, so the model sees only part of the biggest files. Diffs over 64 MB are skipped (logged as `diff-too-large`).
-- lefthook: popquiz only edits a YAML config that has no `pre-commit:` section yet. Otherwise it prints the snippet for you to paste. husky: hooks in `.husky/` only run once husky is set up in the clone (`npx husky`).
+- lefthook: popquiz only edits a YAML config that has no `pre-commit:` section yet. Otherwise it prints a snippet (both the `commands:` and `jobs:` forms) for you to paste. husky: hooks in `.husky/` only run once husky is set up in the clone (`npx husky`).
+- Other hook tools can take over after popquiz is installed: husky points `core.hooksPath` elsewhere, lefthook moves the existing hook to `pre-commit.old`, simple-git-hooks rewrites it on every `npm install`. popquiz then quietly stops running. Run `npx popquiz-ai init` again afterwards, or use that tool's own config.
 
 ## Development
 
@@ -147,7 +151,7 @@ Environment: `POPQUIZ_MODE`, `POPQUIZ_PROVIDER`, `POPQUIZ_MODEL`, `POPQUIZ_MIN_L
 npm test
 ```
 
-No dependencies. The tests build real temp repos and run real `git commit`, with a fake `claude`/`codex` on `PATH` (`test/fixtures/fake-agent.mjs`) and a local HTTP server standing in for the APIs. On Linux, a few tests type into a real pseudo-terminal with `script`, and the pre-commit framework tests run if `pre-commit` is installed. `test/review/` holds the tests from an independent review.
+No dependencies. `npm test` points `TMPDIR` at one fresh folder, deletes it afterwards, and fails if any test process is still running. The tests build real temp repos and run real `git commit`, with a fake `claude`/`codex` on `PATH` (`test/fixtures/fake-agent.mjs`) and a local HTTP server standing in for the APIs. On Linux, a few tests type into a real pseudo-terminal with `script`, and the pre-commit framework tests run if `pre-commit` is installed (husky, lefthook and simple-git-hooks tests run if those are on `PATH` or in `POPQUIZ_HOOK_TOOLS`). `test/review/` holds the tests from two rounds of independent review.
 
 ## Licence
 

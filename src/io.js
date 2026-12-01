@@ -6,7 +6,8 @@
 // (GUI git clients, agents committing for you, cron), we return null and the
 // quiz is skipped and logged.
 
-import { openSync, closeSync } from 'node:fs';
+import { openSync, closeSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import tty from 'node:tty';
 import readline from 'node:readline';
 
@@ -33,12 +34,41 @@ export function scriptedAsker(json, out = process.stderr) {
   };
 }
 
+// Are we in the terminal's foreground process group? A commit run from a
+// background job that still owns the terminal (`git gui &`, an IDE started
+// with `&`) is not: touching /dev/tty there gets the whole job stopped with
+// SIGTTOU/SIGTTIN, and a stopped process can't even time out.
+// Linux: /proc/self/stat fields pgrp (5) and tpgid (8), see proc(5).
+// Elsewhere: `ps -o tpgid=,pgid=`. Returns false when there is no
+// controlling terminal, true when we can't tell.
+export function inForeground(pid = process.pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8');
+    const f = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+    const pgrp = Number(f[2]);
+    const tpgid = Number(f[5]);
+    return tpgid > 0 && tpgid === pgrp;
+  } catch { /* no /proc: macOS, BSD */ }
+  try {
+    const [tpgid, pgid] = execFileSync('ps', ['-o', 'tpgid=,pgid=', '-p', String(pid)], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+      .trim().split(/\s+/).map(Number);
+    if (!Number.isFinite(tpgid) || !Number.isFinite(pgid)) return true;
+    return tpgid > 0 && tpgid === pgid;
+  } catch {
+    return true;
+  }
+}
+
 // ask(prompt, { idleMs, firstKeyMs }) resolves to the typed line, '' after
 // Ctrl-D (and for every later question), or null when nobody typed for
 // idleMs, or pressed any key within firstKeyMs (used when an agent session
 // is suspected). null means "nobody is there": the quiz is skipped.
 export function terminalAsker(env = process.env) {
   if (process.platform === 'win32') return null;
+  if (!inForeground()) return null;
+  // If we ever race into the background, don't let the kernel stop us.
+  process.on('SIGTTOU', () => {});
+  process.on('SIGTTIN', () => {});
   let rfd;
   let wfd;
   try {

@@ -1,3 +1,4 @@
+import { tmp } from './helpers.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync, statSync, writeFileSync, chmodSync, mkdirSync, mkdtempSync } from 'node:fs';
@@ -186,6 +187,6 @@ test('lefthook: leaves an existing pre-commit section alone and prints the snipp
 
 test('outside a git repo init fails cleanly', () => {
   const { env } = cleanEnv();
-  const dir = mkdtempSync(join(tmpdir(), 'popquiz-nogit-'));
+  const dir = tmp('popquiz-nogit-');
   assert.throws(() => init({ cwd: dir, env: { ...env, GIT_CEILING_DIRECTORIES: tmpdir() } }), /not inside a git repository/);
 });

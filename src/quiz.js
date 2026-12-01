@@ -1,5 +1,6 @@
 // The pre-commit flow: decide whether to quiz, ask, grade, log, exit code.
 
+import { openSync, closeSync } from 'node:fs';
 import { loadConfig } from './config.js';
 import { parseDiff, filterFiles, countChangedLines, buildPromptDiff, DEFAULT_IGNORE } from './diff.js';
 import { selectQuestions } from './questions.js';
@@ -7,7 +8,7 @@ import { questionPrompt, gradePrompt, extractJson } from './prompts.js';
 import { resolveProvider, makeLlm } from './llm.js';
 import { repoRoot, stagedDiff, inProgressOperation, currentBranch } from './git.js';
 import { appendLog } from './log.js';
-import { makeAsker, paint } from './io.js';
+import { makeAsker, paint, inForeground } from './io.js';
 
 // Exit code that means "strict mode blocked this commit". Distinct from 1 so
 // the hook can tell a real block from npx/npm failing (which also exit 1).
@@ -26,10 +27,16 @@ const PROVIDER_LABEL = {
 // subprocess" (https://code.claude.com/docs/en/env-vars), so it's the only
 // one that skips straight away. CLAUDECODE is also set in IDE terminals,
 // where a person may be typing; the Codex and Gemini names are seen in
-// practice but not documented. For those we wait for a first keypress for
+// practice but not documented (AI_AGENT too: set by Claude Code shells we
+// observed). For those we wait for a first keypress for
 // agentWaitSeconds, then skip.
 export const AGENT_ENV_SURE = ['CLAUDE_CODE_CHILD_SESSION', 'POPQUIZ_AGENT'];
-export const AGENT_ENV_MAYBE = ['CLAUDECODE', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'GEMINI_CLI'];
+export const AGENT_ENV_MAYBE = ['CLAUDECODE', 'AI_AGENT', 'CODEX_SANDBOX', 'CODEX_SANDBOX_NETWORK_DISABLED', 'GEMINI_CLI'];
+
+// Is there a controlling terminal at all? (Opening it doesn't read or write.)
+function hasTty() {
+  try { closeSync(openSync('/dev/tty', 'r')); return true; } catch { return false; }
+}
 
 const isSet = (v) => v !== undefined && v !== '' && v !== '0' && String(v).toLowerCase() !== 'false';
 
@@ -103,6 +110,7 @@ const SKIP_TEXT = {
   revert: 'revert',
   rebase: 'rebase in progress',
   'no-tty': 'no terminal to ask in',
+  background: 'running in the background, the terminal belongs to another job',
   agent: 'a coding agent is committing',
   idle: 'nobody answered',
   'diff-too-large': 'staged diff is too large to read',
@@ -130,14 +138,16 @@ export async function runHook({ cwd = process.cwd(), env = process.env, deps = {
   }
   if (config.mode === 'off') return 0;
 
-  // The hook is shared by every branch and worktree, the config is not. A
-  // checkout without .popquiz.json gets the built-in questions: its code is
-  // never sent anywhere (unless POPQUIZ_PROVIDER says so for this commit).
+  // loadConfig only ever returns a provider chosen on this machine
+  // (git config --local popquiz.provider, or POPQUIZ_PROVIDER). A provider
+  // suggested by a committed .popquiz.json is mentioned, never used.
   const notes = [];
   if (!config.exists && !env.POPQUIZ_PROVIDER) {
-    config.provider = 'none';
     notes.push('no .popquiz.json in this checkout: built-in questions, nothing sent');
   }
+  const suggestion = config.provider === 'none' && config.exists && !config.localProvider && !env.POPQUIZ_PROVIDER
+    && config.suggestedProvider !== 'none' ? config.suggestedProvider : null;
+  if (suggestion) notes.push(`.popquiz.json suggests provider ${suggestion}; not used until chosen on this machine`);
 
   const base = { ts: (deps.now ? deps.now() : new Date()).toISOString(), mode: config.mode, branch: currentBranch(root, env) };
   const skip = (reason, extra = {}) => {
@@ -168,6 +178,11 @@ export async function runHook({ cwd = process.cwd(), env = process.env, deps = {
   const lines = countChangedLines(files);
   const stat = { files: files.length, linesChanged: lines };
   if (lines < config.minLines) return skip('tiny-diff', stat);
+
+  // A background job must not touch the terminal at all (see inForeground).
+  if (deps.asker === undefined && env.POPQUIZ_ANSWERS === undefined && process.platform !== 'win32' && !inForeground()) {
+    return skip(hasTty() ? 'background' : 'no-tty', stat);
+  }
 
   let asker;
   try {
@@ -209,6 +224,9 @@ export async function runHook({ cwd = process.cwd(), env = process.env, deps = {
     say(`\n${c.bold('popquiz')}: ${items.length} question${items.length > 1 ? 's' : ''} about what you're committing (+${added}/-${removed} in ${files.length} file${files.length > 1 ? 's' : ''}). Press Enter (or type skip) to skip one.\n`);
     if (agent === 'maybe' && asker.interactive) {
       say(c.dim(`popquiz: this looks like an agent's shell. Press any key within ${config.agentWaitSeconds}s or the quiz is skipped.\n`));
+    }
+    if (suggestion) {
+      say(c.dim(`popquiz: this repo suggests ${suggestion} for questions. Nothing is sent until you choose it here: npx popquiz-ai init --provider ${suggestion}\n`));
     }
     say('\n');
 

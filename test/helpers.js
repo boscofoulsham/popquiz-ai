@@ -1,8 +1,24 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, mkdirSync, symlinkSync, chmodSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, mkdirSync, symlinkSync, chmodSync, readFileSync, existsSync, rmSync } from 'node:fs';
+import { after } from 'node:test';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+// Every temp folder a test makes goes through tmp(), and is deleted when
+// the test file finishes. (npm test also points TMPDIR at one folder per
+// run and deletes that, as a second line of defence.)
+const made = [];
+export function tmp(prefix) {
+  const d = mkdtempSync(join(tmpdir(), prefix));
+  made.push(d);
+  return d;
+}
+after(() => {
+  for (const d of made.splice(0)) {
+    try { rmSync(d, { recursive: true, force: true }); } catch { /* ignore */ }
+  }
+});
 
 export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const BIN = join(ROOT, 'bin', 'popquiz-ai.js');
@@ -11,12 +27,12 @@ export const FIXTURES = join(ROOT, 'test', 'fixtures');
 // An environment with no real agent CLIs and no API keys: PATH holds only
 // git's directory, a private bin dir (for fakes) and a `node` link.
 export function cleanEnv(extra = {}) {
-  const bin = mkdtempSync(join(tmpdir(), 'popquiz-bin-'));
+  const bin = tmp('popquiz-bin-');
   symlinkSync(process.execPath, join(bin, 'node'));
   const gitPath = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
   const env = {
     PATH: [bin, dirname(gitPath), '/usr/bin', '/bin'].join(':'),
-    HOME: mkdtempSync(join(tmpdir(), 'popquiz-home-')),
+    HOME: tmp('popquiz-home-'),
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com',
     GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@example.com',
@@ -31,7 +47,7 @@ export function git(cwd, args, env) {
 }
 
 export function makeRepo(env) {
-  const dir = mkdtempSync(join(tmpdir(), 'popquiz-repo-'));
+  const dir = tmp('popquiz-repo-');
   git(dir, ['init', '-q', '-b', 'main'], env);
   return dir;
 }

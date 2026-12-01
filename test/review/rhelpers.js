@@ -1,4 +1,5 @@
 // Shared helpers for the independent review tests.
+import { tmp } from '../helpers.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -46,7 +47,7 @@ export function commitSync(repo, env, args = ['-m', 'change']) {
 export function project({ agent = true, provider, mode = 'soft', config } = {}) {
   const { env, bin } = cleanEnv();
   if (agent) fakeBin(bin, 'claude', AGENT);
-  env.REVIEW_LOG = join(mkdtempSync(join(tmpdir(), 'popquiz-review-')), 'agent-calls.jsonl');
+  env.REVIEW_LOG = join(tmp('popquiz-review-'), 'agent-calls.jsonl');
   const repo = makeRepo(env);
   linkLocalInstall(repo);
   write(repo, 'src/cart.js', BASE_CART);

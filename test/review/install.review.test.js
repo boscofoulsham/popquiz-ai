@@ -1,5 +1,6 @@
 // Independent review: installing into hooks that are in odd states.
 // Tests named "FINDING" are expected to fail until the builder fixes them.
+import { tmp } from '../helpers.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -114,7 +115,7 @@ test('review FINDING: `pre-commit install` after popquiz init must not make the 
 
 test('review FINDING: core.hooksPath outside the repo (a shared hooks dir) is not silently taken over', () => {
   const { env } = cleanEnv();
-  const shared = mkdtempSync(join(tmpdir(), 'popquiz-shared-hooks-'));
+  const shared = tmp('popquiz-shared-hooks-');
   writeFileSync(join(env.HOME, '.gitconfig'), `[core]\n\thooksPath = ${shared}\n`);
   const repo = repoWithChange(env);
   let threw = false;
@@ -127,8 +128,8 @@ test('review FINDING: core.hooksPath outside the repo (a shared hooks dir) is no
 test('review FINDING: with a global hooksPath, another repo with no .popquiz.json sends its diff to an auto-detected provider', () => {
   const { env, bin } = cleanEnv();
   fakeBin(bin, 'claude', AGENT);
-  env.REVIEW_LOG = join(mkdtempSync(join(tmpdir(), 'popquiz-review-')), 'calls.jsonl');
-  const shared = mkdtempSync(join(tmpdir(), 'popquiz-shared-hooks-'));
+  env.REVIEW_LOG = join(tmp('popquiz-review-'), 'calls.jsonl');
+  const shared = tmp('popquiz-shared-hooks-');
   writeFileSync(join(env.HOME, '.gitconfig'), `[core]\n\thooksPath = ${shared}\n`);
   // Repo A: the user installs popquiz and chooses NO LLM.
   const a = repoWithChange(env);
@@ -162,7 +163,7 @@ test('review: init from a linked worktree installs into the shared hooks dir; a 
   const { env } = cleanEnv();
   const repo = repoWithChange(env);
   git(repo, ['commit', '-q', '--no-verify', '-m', 'cart v2'], env);
-  const wt = join(mkdtempSync(join(tmpdir(), 'popquiz-wt-')), 'wt');
+  const wt = join(tmp('popquiz-wt-'), 'wt');
   git(repo, ['worktree', 'add', '-q', '-b', 'feature', wt], env);
   linkLocalInstall(wt);
   assert.equal(cli(['init', '--provider', 'none'], wt, env).status, 0);
@@ -209,7 +210,7 @@ test('review: lefthook.yml with CRLF line endings round-trips byte for byte thro
 
 test('review: hook dir path with spaces and unicode works end to end', () => {
   const { env } = cleanEnv();
-  const parent = mkdtempSync(join(tmpdir(), 'popquiz dir é '));
+  const parent = tmp('popquiz dir é ');
   const repo = join(parent, 'my répo 🚀');
   mkdirSync(repo);
   git(repo, ['init', '-q', '-b', 'main'], env);

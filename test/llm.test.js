@@ -1,3 +1,4 @@
+import { tmp } from './helpers.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -16,7 +17,7 @@ const FAKE = join(FIXTURES, 'fake-agent.mjs');
 function withFakes(names, extra = {}) {
   const { env, bin } = cleanEnv(extra);
   for (const n of names) fakeBin(bin, n, FAKE);
-  const log = join(mkdtempSync(join(tmpdir(), 'popquiz-fakelog-')), 'calls.jsonl');
+  const log = join(tmp('popquiz-fakelog-'), 'calls.jsonl');
   env.FAKE_LOG = log;
   return { env, calls: () => readJsonl(log) };
 }

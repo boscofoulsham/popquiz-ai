@@ -1,4 +1,5 @@
 // Tests for the fixes made after the independent review (test/review/).
+import { tmp } from './helpers.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -8,8 +9,10 @@ import { tmpdir } from 'node:os';
 import { run } from '../src/llm.js';
 import { runHook, agentStatus, sanitize, llmGrade, EXIT_BLOCKED } from '../src/quiz.js';
 import { buildPromptDiff, parseDiff, filterFiles, DEFAULT_IGNORE, isIgnored } from '../src/diff.js';
-import { init, uninstall, gitHookScript, PREV } from '../src/install.js';
-import { cleanEnv, makeRepo, write, git, repoWithStagedChange, readJsonl, scripted, sink, BIN, linkLocalInstall, NEW_CART, fakeBin, FIXTURES } from './helpers.js';
+import { init, uninstall, gitHookScript, PREV, NPX_WAIT, runner, preCommitSnippet, lefthookSnippet } from '../src/install.js';
+import { loadConfig } from '../src/config.js';
+import { inForeground } from '../src/io.js';
+import { cleanEnv, makeRepo, write, git, repoWithStagedChange, readJsonl, scripted, sink, BIN, linkLocalInstall, NEW_CART, fakeBin, FIXTURES, ROOT } from './helpers.js';
 
 test('H5: a CLI that ignores SIGTERM is SIGKILLed; the call returns soon after the timeout', async () => {
   const { env, bin } = cleanEnv();
@@ -73,14 +76,14 @@ test('H6: nobody answering within answerTimeoutSeconds skips instead of waiting 
   const asker = { interactive: true, color: false, write: () => {}, close: () => {}, ask: async (_p, opts) => { seen.push(opts); return null; } };
   const code = await runHook({ cwd: repo, env, deps: { asker, stderr: sink() } });
   assert.equal(code, 0);
-  assert.equal(seen[0].idleMs, 300000);
+  assert.equal(seen[0].idleMs, 120000);
   assert.equal(readJsonl(join(repo, '.popquiz/log.jsonl'))[0].reason, 'idle');
 });
 
 test('H2: a checkout without .popquiz.json never calls an LLM, even with claude and keys present', async () => {
   const { env, bin } = cleanEnv({ ANTHROPIC_API_KEY: 'k', OPENAI_API_KEY: 'k' });
   fakeBin(bin, 'claude', join(FIXTURES, 'fake-agent.mjs'));
-  env.FAKE_LOG = join(mkdtempSync(join(tmpdir(), 'pq-')), 'calls.jsonl');
+  env.FAKE_LOG = join(tmp('pq-'), 'calls.jsonl');
   const repo = repoWithStagedChange(env);
   const { asker, out } = scripted(['a', 'b', 'c']);
   assert.equal(await runHook({ cwd: repo, env, deps: { asker, stderr: sink() } }), 0);
@@ -91,15 +94,18 @@ test('H2: a checkout without .popquiz.json never calls an LLM, even with claude 
   assert.ok(e.notes[0].includes('no .popquiz.json'));
 });
 
-test('H2: provider "auto" only works when written explicitly', async () => {
+test('H2 / round 2: "auto" in a committed .popquiz.json sends nothing; only a local choice does', async () => {
   const { env, bin } = cleanEnv();
   fakeBin(bin, 'claude', join(FIXTURES, 'fake-agent.mjs'));
-  env.FAKE_LOG = join(mkdtempSync(join(tmpdir(), 'pq-')), 'calls.jsonl');
+  env.FAKE_LOG = join(tmp('pq-'), 'calls.jsonl');
   const repo = repoWithStagedChange(env);
   write(repo, '.popquiz.json', '{"mode":"soft"}');
   await runHook({ cwd: repo, env: { ...env, POPQUIZ_ANSWERS: '["a","b","c"]' }, deps: { stderr: sink() } });
   assert.ok(!existsSync(env.FAKE_LOG), 'no provider key means none');
   write(repo, '.popquiz.json', '{"mode":"soft","provider":"auto"}');
+  await runHook({ cwd: repo, env: { ...env, POPQUIZ_ANSWERS: '["aaaaa","bbbbb","ccccc"]' }, deps: { stderr: sink() } });
+  assert.ok(!existsSync(env.FAKE_LOG), 'a committed suggestion is not consent');
+  git(repo, ['config', '--local', 'popquiz.provider', 'auto'], env);
   await runHook({ cwd: repo, env: { ...env, POPQUIZ_ANSWERS: '["aaaaa","bbbbb","ccccc"]' }, deps: { stderr: sink() } });
   assert.equal(readJsonl(env.FAKE_LOG).length, 2);
 });
@@ -143,7 +149,7 @@ test('H1: `pre-commit install` after popquiz init: a real commit runs both, once
 
 test('H3: init refuses a shared core.hooksPath without --shared-hooks, and warns with it', () => {
   const { env } = cleanEnv();
-  const shared = mkdtempSync(join(tmpdir(), 'pq-shared-'));
+  const shared = tmp('pq-shared-');
   writeFileSync(join(env.HOME, '.gitconfig'), `[core]\n\thooksPath = ${shared}\n`);
   const repo = makeRepo(env);
   assert.throws(() => init({ cwd: repo, env }), /shared by every repo.*--shared-hooks/s);
@@ -240,4 +246,116 @@ test('M6: init warns when node_modules/ exists but is not ignored', () => {
   write(repo, 'node_modules/x/index.js', '1');
   const r = init({ cwd: repo, env });
   assert.ok(r.notes.some((n) => n.includes('node_modules/ is not in .gitignore')));
+});
+
+// ---- round 2 ----
+
+test('R2-H1: init --provider saves the choice locally (git config), not in the committed file', () => {
+  const { env } = cleanEnv();
+  const repo = makeRepo(env);
+  write(repo, '.popquiz.json', '{"mode":"soft","provider":"none"}\n');
+  const r = init({ cwd: repo, env, provider: 'claude' });
+  assert.equal(git(repo, ['config', '--local', '--get', 'popquiz.provider'], env).trim(), 'claude');
+  assert.equal(JSON.parse(readFileSync(join(repo, '.popquiz.json'), 'utf8')).provider, 'none', 'the shared file is not changed');
+  assert.equal(r.provider, 'claude');
+  assert.ok(r.steps.some((x) => x.includes('git config --local popquiz.provider claude')));
+});
+
+test('R2-H1: plain init never opts you in, even when the committed file suggests a provider', () => {
+  const { env } = cleanEnv();
+  const repo = makeRepo(env);
+  write(repo, '.popquiz.json', '{"provider":"openai"}\n');
+  const r = init({ cwd: repo, env });
+  assert.equal(r.provider, 'none');
+  assert.throws(() => git(repo, ['config', '--local', '--get', 'popquiz.provider'], env));
+  assert.ok(r.notes.some((n) => n.includes('suggests provider openai') && n.includes('--provider openai')));
+});
+
+test('R2-H1: with only a committed suggestion, the quiz says how to opt in and sends nothing', async () => {
+  const { env, bin } = cleanEnv();
+  fakeBin(bin, 'claude', join(FIXTURES, 'fake-agent.mjs'));
+  env.FAKE_LOG = join(tmp('pq-'), 'calls.jsonl');
+  const repo = repoWithStagedChange(env);
+  write(repo, '.popquiz.json', '{"provider":"claude"}');
+  const { asker, out } = scripted(['a', 'b', 'c']);
+  await runHook({ cwd: repo, env, deps: { asker, stderr: sink() } });
+  assert.ok(!existsSync(env.FAKE_LOG));
+  assert.match(out.text, /suggests claude.*init --provider claude/);
+});
+
+test('R2-M3: the hook runner is valid sh, and the npx fallback gives up after a few seconds', () => {
+  const { env, bin } = cleanEnv();
+  assert.equal(spawnSync('sh', ['-n', '-c', gitHookScript()]).status, 0);
+  // npx that hangs forever, like a registry that drops packets.
+  writeFileSync(join(bin, 'npx'), '#!/bin/sh\nexec sleep 600\n');
+  chmodSync(join(bin, 'npx'), 0o755);
+  const repo = makeRepo(env);
+  init({ cwd: repo, env });
+  write(repo, 'a.txt', 'a\n');
+  git(repo, ['add', 'a.txt'], env);
+  const t = Date.now();
+  const r = spawnSync('git', ['commit', '-m', 'x'], { cwd: repo, env, encoding: 'utf8', timeout: 30000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /could not run \(exit 124\), commit allowed/);
+  assert.ok(Date.now() - t < NPX_WAIT * 1000 + 4000, `took ${Date.now() - t} ms`);
+});
+
+test('R2-M3: when npx finds the package in time, the quiz runs from npm\'s cache (offline)', () => {
+  const { env, bin } = cleanEnv();
+  const seen = join(tmp('pq-npx-'), 'calls');
+  // npx stand-in: records how it was called and runs this checkout's popquiz.
+  writeFileSync(join(bin, 'npx'), `#!/bin/sh\necho "offline=$npm_config_offline $*" >> "${seen}"\nexec "${process.execPath}" "${BIN}" $(echo "$@" | sed 's/--yes//; s/--prefer-offline//; s/popquiz-ai@[^ ]*//')\n`);
+  chmodSync(join(bin, 'npx'), 0o755);
+  const repo = repoWithStagedChange(env);
+  init({ cwd: repo, env });
+  const r = spawnSync('git', ['commit', '-m', 'x'], { cwd: repo, env: { ...env, POPQUIZ_ANSWERS: '["a","b","c"]' }, encoding: 'utf8', timeout: 30000 });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /PASS/);
+  const calls = readFileSync(seen, 'utf8').trim().split('\n');
+  assert.match(calls[0], /^offline= --yes --prefer-offline popquiz-ai@\d+\.\d+\.\d+ --version$/);
+  assert.match(calls[1], /^offline=true --yes popquiz-ai@\d+\.\d+\.\d+ run$/);
+});
+
+const hasPyYaml = spawnSync('python3', ['-I', '-c', 'import yaml']).status === 0;
+test('R2-M2/M4: the printed pre-commit and lefthook snippets parse as YAML and carry the fail-open runner', { skip: !hasPyYaml && 'python3 + PyYAML not available' }, () => {
+  const parse = (y) => {
+    const r = spawnSync('python3', ['-I', '-c', 'import sys, yaml, json; print(json.dumps(yaml.safe_load(sys.stdin)))'], { input: y, encoding: 'utf8' });
+    assert.equal(r.status, 0, `${r.stderr}\n${y}`);
+    return JSON.parse(r.stdout);
+  };
+  const pc = parse(`repos:\n${preCommitSnippet().replace(/^ {2}/gm, '')}\n`);
+  assert.equal(pc.repos[0].hooks[0].entry, `sh -c '${runner()}'`);
+  const lines = lefthookSnippet().split('\n');
+  const n = lines.findIndex((l) => /^\s*name: popquiz/.test(l));
+  const jobs = parse(`pre-commit:\n  jobs:\n    - ${lines[n].trim()}\n      ${lines[n + 1].trim()}\n      ${lines[n + 2].trim()}\n`);
+  assert.equal(jobs['pre-commit'].jobs[0].run, runner());
+  assert.equal(jobs['pre-commit'].jobs[0].interactive, true);
+  const c = lines.findIndex((l) => /^\s*popquiz:$/.test(l));
+  const cmds = parse(`pre-commit:\n  commands:\n${lines.slice(c, c + 3).join('\n')}\n`);
+  assert.equal(cmds['pre-commit'].commands.popquiz.run, runner());
+});
+
+test('R2-L5: a hook that merely mentions popquiz-ai is not mistaken for one that runs it', () => {
+  const { env } = cleanEnv();
+  const repo = makeRepo(env);
+  writeFileSync(join(repo, '.git/hooks/pre-commit'), '#!/bin/sh\n# TODO: try popquiz-ai some day\nexit 0\n');
+  const r = init({ cwd: repo, env });
+  assert.ok(r.steps.some((x) => x.includes(PREV)));
+});
+
+test('R2-L6: timeouts from a config file are capped at 600 s', () => {
+  const { env } = cleanEnv();
+  const repo = makeRepo(env);
+  write(repo, '.popquiz.json', '{"timeoutSeconds":2000000,"answerTimeoutSeconds":99999999}');
+  const c = loadConfig(repo, env);
+  assert.equal(c.timeoutSeconds, 600);
+  assert.equal(c.answerTimeoutSeconds, 600);
+});
+
+test('R2-H2: inForeground reads the process group of the terminal', () => {
+  // The test runner has no controlling terminal, so this is false here;
+  // the real-terminal case is covered by test/review/round2.test.js.
+  assert.equal(typeof inForeground(), 'boolean');
+  const detached = spawnSync(process.execPath, ['-e', `import('${join(ROOT, 'src/io.js')}').then(m => console.log(m.inForeground()))`], { encoding: 'utf8', detached: true });
+  assert.equal(detached.stdout.trim(), 'false');
 });

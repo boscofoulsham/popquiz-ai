@@ -1,6 +1,7 @@
 // Independent review: real `git commit` runs against odd diffs, odd LLM
 // behaviour and odd git states. Tests named "FINDING" are expected to fail
 // until the builder fixes them.
+import { tmp } from '../helpers.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync, spawn } from 'node:child_process';
@@ -266,7 +267,7 @@ test('review FINDING: provider "none" still holds on a branch / worktree whose c
   const p = project({ provider: 'none' }); // the user chose: no LLM
   // A branch cut before popquiz was set up (no .popquiz.json on it).
   git(p.repo, ['branch', 'old', 'HEAD~1'], p.env);
-  const wt = join(mkdtempSync(join(tmpdir(), 'popquiz-wt-')), 'old');
+  const wt = join(tmp('popquiz-wt-'), 'old');
   git(p.repo, ['worktree', 'add', '-q', wt, 'old'], p.env);
   linkLocalInstall(wt);
   write(wt, 'src/cart.js', NEW_CART);
@@ -278,7 +279,7 @@ test('review FINDING: provider "none" still holds on a branch / worktree whose c
 
 test('review: two commits at the same time in two worktrees both finish and both log', async () => {
   const p = project({ provider: 'none' });
-  const wt = join(mkdtempSync(join(tmpdir(), 'popquiz-wt-')), 'b');
+  const wt = join(tmp('popquiz-wt-'), 'b');
   git(p.repo, ['worktree', 'add', '-q', '-b', 'b', wt], p.env);
   linkLocalInstall(wt);
   for (const d of [p.repo, wt]) { write(d, 'src/cart.js', NEW_CART); git(d, ['add', 'src/cart.js'], p.env); }
