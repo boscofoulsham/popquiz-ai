@@ -21,10 +21,16 @@ export const MARKER = 'popquiz-ai';
 const START = `# ${MARKER} start`;
 const END = `# ${MARKER} end`;
 
-// Prefer a local install, then a global one, then npx.
-export const RUNNER = 'if [ -x node_modules/.bin/popquiz-ai ]; then node_modules/.bin/popquiz-ai run; '
-  + 'elif command -v popquiz-ai >/dev/null 2>&1; then popquiz-ai run; '
-  + 'else npx --yes popquiz-ai run; fi';
+// Prefer a local install, then a global one, then npx. Only exit code 3
+// (strict mode said no) or 130 (Ctrl-C) stops the commit. Any other failure,
+// such as node or npx missing or offline, lets the commit through with a
+// warning: popquiz must never be the reason you can't commit.
+export const RUNNER = 's=0; '
+  + 'if [ -x node_modules/.bin/popquiz-ai ]; then node_modules/.bin/popquiz-ai run || s=$?; '
+  + 'elif command -v popquiz-ai >/dev/null 2>&1; then popquiz-ai run || s=$?; '
+  + 'else npx --yes popquiz-ai run || s=$?; fi; '
+  + 'if [ "$s" = 3 ] || [ "$s" = 130 ]; then exit 1; '
+  + 'elif [ "$s" != 0 ]; then echo "popquiz: could not run (exit $s), commit allowed" >&2; fi';
 
 export const LEFTHOOK_FILES = [
   'lefthook.yml', 'lefthook.yaml', '.lefthook.yml', '.lefthook.yaml', '.config/lefthook.yml', '.config/lefthook.yaml',

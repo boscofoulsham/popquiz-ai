@@ -9,6 +9,10 @@ import { repoRoot, stagedDiff, inProgressOperation, currentBranch } from './git.
 import { appendLog } from './log.js';
 import { makeAsker, paint } from './io.js';
 
+// Exit code that means "strict mode blocked this commit". Distinct from 1 so
+// the hook can tell a real block from npx/npm failing (which also exit 1).
+export const EXIT_BLOCKED = 3;
+
 const PROVIDER_LABEL = {
   claude: 'your Claude Code CLI',
   codex: 'your Codex CLI',
@@ -104,7 +108,7 @@ export async function runHook({ cwd = process.cwd(), env = process.env, deps = {
     asker = deps.asker !== undefined ? deps.asker : makeAsker(env);
   } catch (e) {
     errOut.write(`popquiz: ${e.message}\n`);
-    return config.mode === 'strict' ? 1 : 0;
+    return config.mode === 'strict' ? EXIT_BLOCKED : 0;
   }
   if (!asker) return skip('no-tty', stat);
 
@@ -191,7 +195,7 @@ export async function runHook({ cwd = process.cwd(), env = process.env, deps = {
       questions: items.map((it, i) => ({ q: it.q, a: it.a, pass: grade.results[i].pass, why: grade.results[i].why })),
       ...(notes.length ? { notes } : {}),
     });
-    return blocked ? 1 : 0;
+    return blocked ? EXIT_BLOCKED : 0;
   } catch (e) {
     // A bug in popquiz should never stop you committing.
     errOut.write(`popquiz: internal error (${e.message}). Letting the commit through.\n`);

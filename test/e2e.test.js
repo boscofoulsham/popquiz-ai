@@ -187,3 +187,28 @@ test('e2e: interactive answers typed into a real terminal', { skip: !hasScript &
   assert.notEqual(p.head(), before);
   assert.equal(p.log()[0].questions[1].a, 'merges quantities');
 });
+
+test('e2e: if popquiz cannot run at all (no local install, no npx), the commit still goes through', () => {
+  const { env } = cleanEnv(); // PATH has git and node, but no npx and no popquiz-ai
+  const repo = makeRepo(env);
+  assert.equal(cli(['init', '--mode', 'strict', '--provider', 'none'], repo, env).status, 0);
+  write(repo, 'src/cart.js', NEW_CART);
+  git(repo, ['add', 'src/cart.js'], env);
+  const r = commit(repo, env);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /popquiz: could not run \(exit 127\), commit allowed/);
+});
+
+test('e2e: the hook only blocks on exit 3 (strict) or 130 (Ctrl-C), not on npm-style exit 1', () => {
+  for (const [code, blocked] of [[1, false], [3, true], [130, true]]) {
+    const { env, bin } = cleanEnv();
+    writeFileSync(join(bin, 'popquiz-ai'), `#!/bin/sh\nexit ${code}\n`);
+    chmodSync(join(bin, 'popquiz-ai'), 0o755);
+    const repo = makeRepo(env);
+    assert.equal(cli(['init', '--provider', 'none'], repo, env).status, 0);
+    write(repo, 'a.txt', 'a\n');
+    git(repo, ['add', 'a.txt'], env);
+    const r = commit(repo, env);
+    assert.equal(r.status !== 0, blocked, `exit ${code}: ${r.stderr}`);
+  }
+});

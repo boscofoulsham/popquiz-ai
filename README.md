@@ -73,7 +73,7 @@ To remove it: `npx popquiz-ai uninstall` (puts back any hook you had before; kee
 6. The LLM grades the answers against the diff with a lenient rubric (the gist is enough; "I don't know" and wrong answers fail) and prints a one-line verdict. Without an LLM, any non-empty answer passes. By default you need 2 of 3.
 7. Every result goes into `.popquiz/log.jsonl`. `npx popquiz-ai stats` shows your pass rate per week.
 
-If the LLM call fails or times out, popquiz falls back to the built-in questions or accepts non-empty answers, and says so. If popquiz itself crashes, the commit goes through. It's meant to slow you down a little, not to break your git.
+If the LLM call fails or times out, popquiz falls back to the built-in questions or accepts non-empty answers, and says so. If popquiz itself crashes or can't start (no node, offline `npx`), the commit goes through with a warning. Only a failed quiz in `strict` mode, or Ctrl-C, stops a commit. It's meant to slow you down a little, not to break your git.
 
 ## Modes
 

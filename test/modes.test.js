@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { writeFileSync } from 'node:fs';
-import { runHook, isCI, fallbackGrade } from '../src/quiz.js';
+import { runHook, isCI, fallbackGrade, EXIT_BLOCKED } from '../src/quiz.js';
 import { cleanEnv, repoWithStagedChange, write, git, readJsonl, scripted, sink } from './helpers.js';
 
 function setup(config) {
@@ -50,11 +50,11 @@ test('soft mode (default): a failed quiz warns, logs, and lets the commit throug
   assert.equal(e.questions[2].a, 'ok fine');
 });
 
-test('strict mode: a failed quiz blocks the commit (exit 1)', async () => {
+test('strict mode: a failed quiz blocks the commit (exit 3)', async () => {
   const { env, repo, log } = setup({ mode: 'strict' });
   const { asker, out } = scripted(['no', 'nope', 'ok']);
   const code = await runHook({ cwd: repo, env, deps: { asker, llm: stubLlm().llm, provider: 'stub' } });
-  assert.equal(code, 1);
+  assert.equal(code, EXIT_BLOCKED);
   assert.match(out.text, /commit blocked \(strict mode\)/);
   assert.equal(log()[0].blocked, true);
 });
@@ -71,7 +71,7 @@ test('strict mode: a passed quiz lets the commit through', async () => {
 test('strict mode: skipping every question blocks; soft mode logs it as skipped', async () => {
   const strict = setup({ mode: 'strict' });
   let s = scripted(['', '', '']);
-  assert.equal(await runHook({ cwd: strict.repo, env: strict.env, deps: { asker: s.asker, llm: stubLlm().llm } }), 1);
+  assert.equal(await runHook({ cwd: strict.repo, env: strict.env, deps: { asker: s.asker, llm: stubLlm().llm } }), EXIT_BLOCKED);
   assert.equal(strict.log()[0].result, 'skipped');
 
   const soft = setup({ mode: 'soft' });
@@ -127,7 +127,7 @@ test('tiny diffs are skipped; the threshold is configurable', async () => {
 
   write(repo, '.popquiz.json', JSON.stringify({ mode: 'strict', minLines: 15 }));
   const s = scripted(['', '', '']);
-  assert.equal(await runHook({ cwd: repo, env, deps: { asker: s.asker, llm: stubLlm().llm } }), 1, '15 lines >= 15: quizzed');
+  assert.equal(await runHook({ cwd: repo, env, deps: { asker: s.asker, llm: stubLlm().llm } }), EXIT_BLOCKED, '15 lines >= 15: quizzed');
 });
 
 test('lockfile-only changes count as tiny', async () => {
