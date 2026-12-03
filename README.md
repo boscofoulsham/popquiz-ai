@@ -61,7 +61,7 @@ Your staged diff (minus ignored files) and your answers go there and nowhere els
 Done. Commit as usual (mode: soft). Commits with fewer than 10 changed lines are skipped (minLines in .popquiz.json).
 ```
 
-Add `--dry-run` to see the plan without writing anything. Install popquiz (locally or globally) as shown: it keeps commits fast. Without it, the hook falls back to `npx --yes popquiz-ai@<this version>`, gives that 8 seconds to find or download the package, then skips the quiz for that commit. If you install it locally, make sure `node_modules/` is in `.gitignore` (`init` warns if it isn't). Needs Node 18+ and git.
+Add `--dry-run` to see the plan without writing anything. Install popquiz (locally or globally) as shown: it keeps commits fast. Without it, the hook falls back to `npx --yes popquiz-ai@<this version>`, gives that 8 seconds to find or download the package, then skips the quiz for that commit. If you install it locally, make sure `node_modules/` is in `.gitignore` (`init` warns if it isn't). Needs Node 22+ and git.
 
 To remove it: `npx popquiz-ai uninstall`. It puts back any hook you had before (also if popquiz's own hook was already deleted or replaced by another tool) and keeps your settings and log. If you edited popquiz's hook, it leaves the hook alone and tells you what to delete.
 
