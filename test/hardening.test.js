@@ -382,3 +382,49 @@ test('R2-H2: inForeground reads the process group of the terminal', () => {
   const detached = spawnSync(process.execPath, ['-e', `import('${join(ROOT, 'src/io.js')}').then(m => console.log(m.inForeground()))`], { encoding: 'utf8', detached: true });
   assert.equal(detached.stdout.trim(), 'false');
 });
+
+// R3-L3, end to end: a real quiz in a real terminal, and at 1.5 s the
+// terminal goes to another process group (tcsetpgrp from a helper, as when
+// another job is brought to the foreground). popquiz must notice, leave the
+// terminal alone and finish: soft lets the commit through, strict blocks.
+const hasScriptPty = process.platform === 'linux' && spawnSync('sh', ['-c', 'command -v script']).status === 0
+  && spawnSync('python3', ['-I', '-c', 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)']).status === 0;
+const TAKE_TTY_PY = `
+import os, sys, signal, time, subprocess
+signal.signal(signal.SIGTTOU, signal.SIG_IGN)
+fd = os.open('/dev/tty', os.O_RDWR)
+me = os.getpgrp()
+log = open(sys.argv[2], 'w')
+child = subprocess.Popen([sys.argv[3], sys.argv[1]], process_group=0, stdin=subprocess.DEVNULL, stdout=log, stderr=log)
+os.tcsetpgrp(fd, child.pid)
+time.sleep(1.5)
+os.tcsetpgrp(fd, me)
+t = time.time()
+try:
+    child.wait(timeout=10)
+    print('EXITED', child.returncode, round(time.time() - t, 1))
+except subprocess.TimeoutExpired:
+    print('STUCK', open('/proc/%d/stat' % child.pid).read().rsplit(')', 1)[1].split()[0])
+    child.kill()
+`;
+
+for (const [mode, code] of [['soft', 0], ['strict', EXIT_BLOCKED]]) {
+  test(`R3-L3: a real quiz whose terminal is taken by another job finishes (${mode} mode: exit ${code})`, { skip: !hasScriptPty && 'needs Linux, script and python3.11' }, () => {
+    const { env } = cleanEnv();
+    const repo = repoWithStagedChange(env);
+    write(repo, '.popquiz.json', JSON.stringify({ mode }));
+    const dir = tmp('pq-ttylost-');
+    writeFileSync(join(dir, 'take.py'), TAKE_TTY_PY);
+    writeFileSync(join(dir, 'child.mjs'), `import { runHook } from ${JSON.stringify(join(ROOT, 'src/quiz.js'))};
+process.exit(await runHook({ cwd: ${JSON.stringify(repo)} }));
+`);
+    const r = spawnSync('script', ['-qec', `python3 -I ${dir}/take.py ${dir}/child.mjs ${dir}/child.log ${process.execPath}`, '/dev/null'], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'], timeout: 40000 });
+    const childLog = readFileSync(join(dir, 'child.log'), 'utf8');
+    assert.match(r.stdout, new RegExp(`EXITED ${code} `), `${r.stdout}\n${childLog}`);
+    const secs = Number(r.stdout.match(/EXITED \d+ ([\d.]+)/)[1]);
+    assert.ok(secs < 5, `took ${secs} s after losing the terminal`);
+    const [e] = readJsonl(join(repo, '.popquiz/log.jsonl'));
+    assert.equal(e.reason, 'tty-lost');
+    assert.equal(e.blocked, mode === 'strict');
+  });
+}

@@ -111,6 +111,7 @@ const SKIP_TEXT = {
   rebase: 'rebase in progress',
   'no-tty': 'no terminal to ask in',
   background: 'running in the background, the terminal belongs to another job',
+  'tty-lost': 'the terminal was taken by another job mid-quiz',
   agent: 'a coding agent is committing',
   idle: 'nobody answered',
   'diff-too-large': 'staged diff is too large to read',
@@ -197,6 +198,18 @@ export async function runHook({ cwd = process.cwd(), env = process.env, deps = {
 
   const c = paint(asker.color);
   const say = (s) => asker.write(s);
+  // Another job took the terminal while a question was open (see io.js).
+  // The quiz can't finish, so the mode decides: soft lets the commit
+  // through, strict blocks it (your changes stay staged; commit again).
+  // Not a word more goes to the terminal: it isn't ours any more.
+  const terminalLost = () => {
+    const blocked = config.mode === 'strict';
+    appendLog(root, { ...base, result: 'skipped', reason: 'tty-lost', blocked, ...stat });
+    errOut.write(blocked
+      ? 'popquiz: the terminal was taken by another job mid-quiz; commit blocked (strict mode). Commit again to retry.\n'
+      : `popquiz: skipped (${SKIP_TEXT['tty-lost']}).\n`);
+    return blocked ? EXIT_BLOCKED : 0;
+  };
   try {
     const provider = deps.llm ? (deps.provider || 'test') : resolveProvider(config.provider, env);
     const llm = deps.llm || makeLlm(provider, { model: config.model, timeoutMs: config.timeoutSeconds * 1000, env });
@@ -236,6 +249,7 @@ export async function runHook({ cwd = process.cwd(), env = process.env, deps = {
         idleMs: config.answerTimeoutSeconds * 1000,
         firstKeyMs: agent === 'maybe' ? config.agentWaitSeconds * 1000 : 0,
       });
+      if (a === null && asker.lost) return terminalLost();
       if (a === null) {
         say('\n');
         return skip(agent === 'maybe' ? 'agent' : 'idle', stat);

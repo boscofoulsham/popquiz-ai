@@ -59,16 +59,40 @@ export function inForeground(pid = process.pid) {
   }
 }
 
+// How often a pending question re-checks that the terminal is still ours.
+export const FOREGROUND_POLL_MS = 500;
+
+// Raw mode (keys arrive one by one, no echo, Ctrl-C as a byte), the same
+// flags libuv's UV_TTY_MODE_RAW sets. We switch it with stty instead of
+// tty.ReadStream#setRawMode: once libuv has put a terminal in raw mode it
+// resets it when the stream closes and again at exit, and that tcsetattr,
+// made after another job took the terminal, either stops the process or
+// (with a SIGTTOU handler) retries forever. stty runs with SIGTTOU ignored,
+// so it can never stop or hang the hook; we only call it while the
+// terminal is ours.
+const STTY_RAW = '-brkint -icrnl -inpck -istrip -ixon cs8 -echo -icanon -iexten -isig min 1 time 0';
+function stty(args) {
+  return execFileSync('sh', ['-c', `trap '' TTOU TTIN; exec stty ${args} </dev/tty`], {
+    encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 2000,
+  }).trim();
+}
+
 // ask(prompt, { idleMs, firstKeyMs }) resolves to the typed line, '' after
 // Ctrl-D (and for every later question), or null when nobody typed for
 // idleMs, or pressed any key within firstKeyMs (used when an agent session
 // is suspected). null means "nobody is there": the quiz is skipped.
+// If the terminal is handed to another process group while popquiz is
+// asking, ask() resolves to null with `lost` set, and from then on popquiz
+// doesn't touch the terminal again (no writes, no mode reset): the new
+// foreground job owns it.
 export function terminalAsker(env = process.env) {
   if (process.platform === 'win32') return null;
   if (!inForeground()) return null;
-  // If we ever race into the background, don't let the kernel stop us.
-  process.on('SIGTTOU', () => {});
-  process.on('SIGTTIN', () => {});
+  // No SIGTTOU/SIGTTIN handlers: with one, a read or mode change from the
+  // background fails with EINTR and libuv retries it forever (a spinning
+  // commit). Instead every terminal call checks that the terminal is still
+  // ours first (stillOurs), and the leftover risk is a few ms between that
+  // check and the call, where the kernel stops the job and `fg` resumes it.
   let rfd;
   let wfd;
   try {
@@ -85,6 +109,39 @@ export function terminalAsker(env = process.env) {
   }
   const input = new tty.ReadStream(rfd);
   const output = new tty.WriteStream(wfd);
+  let lost = false;
+  const stillOurs = () => {
+    if (!lost && !inForeground()) {
+      lost = true;
+      input.pause(); // stop reading: a read from the background raises SIGTTIN
+    }
+    return !lost;
+  };
+  // readline calls this with true now and with false on close.
+  const libuvRaw = input.setRawMode.bind(input);
+  let saved = null;
+  let viaLibuv = false;
+  input.setRawMode = (flag) => {
+    flag = !!flag;
+    if (flag === !!input.isRaw || !stillOurs()) return input;
+    if (flag) {
+      try {
+        const g = stty('-g');
+        if (!/^[\w:=.-]+$/.test(g)) throw new Error('unexpected stty -g output');
+        stty(STTY_RAW);
+        saved = g;
+      } catch {
+        libuvRaw(true); // no usable stty: fall back to libuv's raw mode
+        viaLibuv = true;
+      }
+    } else if (viaLibuv) {
+      libuvRaw(false);
+    } else if (saved) {
+      try { stty(saved); } catch { /* leave it: nothing better to do */ }
+    }
+    input.isRaw = flag;
+    return input;
+  };
   const rl = readline.createInterface({ input, output, terminal: true });
   let pending = null;
   let closed = false;
@@ -104,8 +161,10 @@ export function terminalAsker(env = process.env) {
   return {
     interactive: true,
     color: !env.NO_COLOR && output.hasColors?.(),
-    write: (s) => output.write(s),
+    get lost() { return lost; },
+    write: (s) => { if (stillOurs()) output.write(s); },
     ask: (prompt, { idleMs = 0, firstKeyMs = 0 } = {}) => new Promise((resolve) => {
+      if (!stillOurs()) { resolve(null); return; }
       if (closed) { resolve(''); return; }
       const ac = new AbortController();
       let timer = null;
@@ -115,6 +174,7 @@ export function terminalAsker(env = process.env) {
         settled = true;
         pending = null;
         clearTimeout(timer);
+        clearInterval(poll);
         input.off('data', onData);
         resolve(v);
       };
@@ -123,12 +183,18 @@ export function terminalAsker(env = process.env) {
         if (ms > 0) timer = setTimeout(() => { ac.abort(); done(null); }, ms);
       };
       const onData = () => { typedEver = true; arm(idleMs); };
+      // The terminal can be handed to another job while we wait. Give up
+      // as soon as that happens instead of waiting out idleMs. (No
+      // ac.abort() here: cancelling the question redraws the line.)
+      const poll = setInterval(() => { if (!stillOurs()) done(null); }, FOREGROUND_POLL_MS);
       pending = done;
       input.on('data', onData);
       arm(!typedEver && firstKeyMs > 0 ? firstKeyMs : idleMs);
       rl.question(prompt, { signal: ac.signal }, (a) => done(a));
     }),
     close: () => {
+      // Turns raw mode off through setRawMode above, unless the terminal
+      // has gone to another job: that job owns it and its mode now.
       rl.close();
       input.destroy();
       output.destroy();

@@ -207,3 +207,37 @@ test('provider "none": deterministic questions from the diff, any non-empty answ
   assert.equal(e.provider, 'built-in');
   assert.equal(e.score, 2);
 });
+
+// R3-L3: another job takes the terminal while a question is open. The
+// asker answers null with `lost` set; the mode decides, and nothing more is
+// written to the terminal.
+function losingAsker(after) {
+  const out = sink();
+  let i = 0;
+  let lost = false;
+  const asker = {
+    interactive: true,
+    color: false,
+    get lost() { return lost; },
+    write: (s) => { if (!lost) out.write(s); },
+    ask: async () => { if (i++ < after) return 'ok'; lost = true; return null; },
+    close: () => {},
+  };
+  return { asker, out };
+}
+
+for (const [mode, code, blocked] of [['soft', 0, false], ['strict', EXIT_BLOCKED, true]]) {
+  test(`R3-L3: the terminal taken away mid-quiz in ${mode} mode: ${blocked ? 'blocked' : 'allowed'}, logged as tty-lost`, async () => {
+    const { env, repo, log } = setup({ mode });
+    const { asker, out } = losingAsker(1);
+    const err = sink();
+    const r = await runHook({ cwd: repo, env, deps: { asker, llm: stubLlm().llm, provider: 'stub', stderr: err } });
+    assert.equal(r, code);
+    const [e] = log();
+    assert.equal(e.result, 'skipped');
+    assert.equal(e.reason, 'tty-lost');
+    assert.equal(e.blocked, blocked);
+    assert.match(err.text, blocked ? /commit blocked \(strict mode\)/ : /skipped \(the terminal was taken/);
+    assert.doesNotMatch(out.text, /PASS|FAIL|SKIPPED/);
+  });
+}
