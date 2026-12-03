@@ -35,8 +35,10 @@ export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import
 // NPX_WAIT seconds to find or fetch the package (a black-holed registry
 // would otherwise hold the commit for minutes), then runs it offline from
 // npm's cache, so the quiz itself has no time limit.
-// Only exit code 3 (strict mode said no) or 130 (Ctrl-C) stops the commit.
-// Any other failure, such as node or npx missing or offline, lets the commit
+// Only exit code 3 (strict mode said no, including popquiz itself being sent
+// SIGTERM or SIGHUP in strict mode) or 130 (Ctrl-C) stops the commit.
+// Any other failure, such as node or npx missing or offline, or popquiz
+// killed by a signal (128 + n: soft mode, or SIGKILL), lets the commit
 // through with a warning: popquiz must never be the reason you can't commit.
 // No single quotes in here: it is pasted inside single-quoted YAML and sh -c.
 export const NPX_WAIT = 8;
@@ -49,6 +51,7 @@ export function runner(version = VERSION) {
     + 'if kill -0 $p 2>/dev/null; then kill $p 2>/dev/null; wait $p 2>/dev/null; s=124; '
     + `elif wait $p; then npm_config_offline=true npx --yes popquiz-ai@${version} run || s=$?; else s=127; fi; fi; `
     + 'if [ "$s" = 3 ] || [ "$s" = 130 ]; then exit 1; '
+    + 'elif [ "$s" -gt 128 ]; then echo "popquiz: stopped by a signal (exit $s), commit allowed" >&2; '
     + 'elif [ "$s" != 0 ]; then echo "popquiz: could not run (exit $s), commit allowed" >&2; fi';
 }
 export const RUNNER = runner();

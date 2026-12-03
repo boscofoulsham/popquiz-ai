@@ -112,6 +112,7 @@ const SKIP_TEXT = {
   'no-tty': 'no terminal to ask in',
   background: 'running in the background, the terminal belongs to another job',
   'tty-lost': 'the terminal was taken by another job mid-quiz',
+  killed: 'popquiz was stopped by a signal',
   agent: 'a coding agent is committing',
   idle: 'nobody answered',
   'diff-too-large': 'staged diff is too large to read',
@@ -210,6 +211,25 @@ export async function runHook({ cwd = process.cwd(), env = process.env, deps = {
       : `popquiz: skipped (${SKIP_TEXT['tty-lost']}).\n`);
     return blocked ? EXIT_BLOCKED : 0;
   };
+  // SIGTERM or SIGHUP to popquiz itself while it writes questions, asks or
+  // grades. (Killing the whole job, or closing the terminal, kills git too,
+  // so nothing is committed then.) Log it and let the mode decide, as for a
+  // lost terminal: strict blocks (exit 3, changes still staged), soft exits
+  // the way the signal would have (128 + n), which the hook reports as
+  // "stopped by a signal" and lets through. process.exit runs io.js's exit
+  // handler, which puts the terminal mode back. SIGKILL can't be caught: the
+  // hook lets it through with the same warning in both modes.
+  const onSignal = (name, n) => () => {
+    const blocked = config.mode === 'strict';
+    try { appendLog(root, { ...base, result: 'skipped', reason: 'killed', signal: name, blocked, ...stat }); } catch { /* still exit */ }
+    try { say('\n'); } catch { /* terminal gone */ } // off the "> " line
+    if (blocked) errOut.write(`popquiz: stopped by ${name} mid-quiz; commit blocked (strict mode). Your changes are still staged: commit again to retry.\n`);
+    process.exit(blocked ? EXIT_BLOCKED : 128 + n);
+  };
+  const onTerm = onSignal('SIGTERM', 15);
+  const onHup = onSignal('SIGHUP', 1);
+  process.once('SIGTERM', onTerm);
+  process.once('SIGHUP', onHup);
   try {
     const provider = deps.llm ? (deps.provider || 'test') : resolveProvider(config.provider, env);
     const llm = deps.llm || makeLlm(provider, { model: config.model, timeoutMs: config.timeoutSeconds * 1000, env });
@@ -316,6 +336,8 @@ export async function runHook({ cwd = process.cwd(), env = process.env, deps = {
     try { appendLog(root, { ...base, result: 'error', error: e.message }); } catch { /* ignore */ }
     return 0;
   } finally {
+    process.off('SIGTERM', onTerm);
+    process.off('SIGHUP', onHup);
     asker.close();
   }
 }

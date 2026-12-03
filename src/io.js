@@ -162,15 +162,10 @@ export function terminalAsker(env = process.env) {
   // that skips close() (a crash, process.exit elsewhere).
   const restoreAtExit = () => { if (input.isRaw) input.setRawMode(false); };
   process.once('exit', restoreAtExit);
-  // SIGTERM/SIGHUP mid-quiz: Node's own handler only resets the terminal
-  // when stderr is the terminal. Exit the way the signal would have
-  // (128 + n), so the exit handler above puts our mode back if the
-  // terminal is still ours.
-  const exitBySignal = (n) => () => process.exit(128 + n);
-  const onTerm = exitBySignal(15);
-  const onHup = exitBySignal(1);
-  process.once('SIGTERM', onTerm);
-  process.once('SIGHUP', onHup);
+  // SIGTERM/SIGHUP mid-quiz are handled in quiz.js (onSignal): it logs the
+  // kill and calls process.exit, so the exit handler above puts our mode
+  // back if the terminal is still ours. (Node's own handler only resets the
+  // terminal when stderr is the terminal.)
   const rl = readline.createInterface({ input, output, terminal: true });
   let pending = null;
   let closed = false;
@@ -266,8 +261,6 @@ export function terminalAsker(env = process.env) {
       output.destroy();
       clearTimeout(contFallback);
       process.off('SIGCONT', resumeAfterStop);
-      process.off('SIGTERM', onTerm);
-      process.off('SIGHUP', onHup);
     },
   };
 }
