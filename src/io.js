@@ -109,11 +109,27 @@ export function terminalAsker(env = process.env) {
   }
   const input = new tty.ReadStream(rfd);
   const output = new tty.WriteStream(wfd);
+  // A read from the background raises SIGTTIN and stops the whole commit,
+  // so when the terminal is lost or we suspend, the read must really stop.
+  // input.pause() alone doesn't do that for a tty: libuv's read stays armed
+  // (net.Socket#pause only calls readStop when it has its own read buffer),
+  // and the next key the user types in the shell wakes it. So stop and start
+  // libuv's read ourselves, keeping net.Socket's `reading` flag in step.
+  const stopReading = () => {
+    input.pause();
+    const h = input._handle;
+    if (h?.reading) { h.reading = false; h.readStop(); }
+  };
+  const startReading = () => {
+    const h = input._handle;
+    if (h && !h.reading && !input.destroyed) { h.reading = true; h.readStart(); }
+    input.resume();
+  };
   let lost = false;
   const stillOurs = () => {
     if (!lost && !inForeground()) {
       lost = true;
-      input.pause(); // stop reading: a read from the background raises SIGTTIN
+      stopReading();
     }
     return !lost;
   };
@@ -176,8 +192,9 @@ export function terminalAsker(env = process.env) {
     if (!suspended) return;
     suspended = false;
     clearTimeout(contFallback);
-    if (closed || !stillOurs()) return;
+    if (closed || !stillOurs()) return; // after `bg`: never read again
     input.setRawMode(true);
+    startReading();
     if (current) { current.start(); rl.prompt(true); }
   };
   process.on('SIGCONT', resumeAfterStop);
@@ -185,6 +202,7 @@ export function terminalAsker(env = process.env) {
     if (suspended || closed || !stillOurs()) return;
     suspended = true;
     current?.stop();
+    stopReading(); // read again only on a resume that finds the terminal ours
     input.setRawMode(false);
     try { process.kill(0, 'SIGTSTP'); } catch { /* can't signal: carry on below */ }
     // Normally we are stopped by now and SIGCONT resumes us. Linux drops
