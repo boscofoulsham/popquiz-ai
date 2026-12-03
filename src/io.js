@@ -142,6 +142,9 @@ export function terminalAsker(env = process.env) {
     input.isRaw = flag;
     return input;
   };
+  // libuv used to restore the mode at exit; do the same for any exit path
+  // that skips close() (a crash, process.exit elsewhere).
+  process.once('exit', () => { if (input.isRaw) input.setRawMode(false); });
   const rl = readline.createInterface({ input, output, terminal: true });
   let pending = null;
   let closed = false;
