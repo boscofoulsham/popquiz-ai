@@ -15,7 +15,8 @@ Usage:
   npx popquiz-ai stats [--json]
   npx popquiz-ai uninstall [--dry-run]
 
-No code is sent to any LLM unless you pass --provider (or set it in .popquiz.json).
+No code is sent to any LLM unless you choose one with init --provider (saved in this
+clone's git config) or POPQUIZ_PROVIDER. A provider in .popquiz.json is only a suggestion.
 Settings live in .popquiz.json. The log lives in .popquiz/log.jsonl and stays out of git.
 Skip once: POPQUIZ_SKIP=1 git commit ...   Skip the hook entirely: git commit --no-verify`;
 

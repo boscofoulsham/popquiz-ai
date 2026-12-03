@@ -43,7 +43,7 @@ npx popquiz-ai init --provider claude
 git add -A && git commit -m "whatever the agent just did"
 ```
 
-Pick the provider yourself: `claude` (your Claude Code CLI), `codex` (your Codex CLI), `anthropic` or `openai` (an API key in `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`), or `none`. Your choice is saved for this clone only, with `git config --local popquiz.provider`, never in a file you commit. Plain `npx popquiz-ai init` means `none`: built-in questions, nothing sent anywhere, and `init` tells you which CLIs or keys it found if you want to switch.
+Pick the provider yourself: `claude` (your Claude Code CLI), `codex` (your Codex CLI), `anthropic` or `openai` (an API key in `ANTHROPIC_API_KEY` / `OPENAI_API_KEY`), or `none`. Your choice is saved for this clone only, with `git config --local popquiz.provider`, never in a file you commit. Plain `npx popquiz-ai init` means `none` (built-in questions, nothing sent anywhere), unless you already chose a provider in this clone: `uninstall` keeps that choice and says how to clear it. `init` tells you which CLIs or keys it found if you want to switch.
 
 `init` tells you what it did and where your code will go (real output):
 
