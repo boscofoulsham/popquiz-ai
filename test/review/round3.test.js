@@ -74,14 +74,23 @@ test('round3: npx fallback with the real npm: the quiz runs when the registry an
   const env = npxEnv(reg.url);
   const repo = repoWithChange(env, { local: false });
   assert.equal(cli(['init'], repo, env).status, 0);
-  let r = await commitAsync(repo, { ...env, POPQUIZ_ANSWERS: ANSWERS }, ['-q', '-m', 'one'], { timeoutMs: 60000 });
+  // R4-L4: this test is about the fetch-then-cache path, not the hook's
+  // NPX_WAIT limit (the black-hole test below covers that). On a loaded
+  // machine a cold `npx` start can take longer than NPX_WAIT, so give the
+  // installed hook a 60 s wait here. The product's hook is unchanged.
+  const hookPath = join(repo, '.git/hooks/pre-commit');
+  const hook = readFileSync(hookPath, 'utf8');
+  const limit = `[ $i -lt ${NPX_WAIT * 10} ]`;
+  assert.equal(hook.split(limit).length, 2, 'the hook has one NPX_WAIT loop');
+  writeFileSync(hookPath, hook.replace(limit, '[ $i -lt 600 ]'));
+  let r = await commitAsync(repo, { ...env, POPQUIZ_ANSWERS: ANSWERS }, ['-q', '-m', 'one'], { timeoutMs: 120000 });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /PASS/, r.stderr);
   assert.ok(reg.hits() >= 2, 'packument and tarball fetched');
   await reg.close();
   write(repo, 'src/more.js', Array.from({ length: 15 }, (_, i) => `export const v${i} = ${i};`).join('\n') + '\n');
   git(repo, ['add', '-A'], env);
-  r = await commitAsync(repo, { ...env, POPQUIZ_ANSWERS: ANSWERS }, ['-q', '-m', 'two'], { timeoutMs: 60000 });
+  r = await commitAsync(repo, { ...env, POPQUIZ_ANSWERS: ANSWERS }, ['-q', '-m', 'two'], { timeoutMs: 120000 });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stderr, /PASS/, `registry gone: should run from npm's cache\n${r.stderr}`);
   assert.equal(logOf(repo).filter((e) => e.result === 'pass').length, 2);
