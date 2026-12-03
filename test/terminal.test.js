@@ -220,3 +220,67 @@ test('R4-L3/R4-L2: the terminal mode is put back after a quiz that ends normally
   assert.equal(rc(out, 'eof'), 0);
   for (const label of ['ok', 'int', 'eof', 'term']) sameMode(t.dir, label);
 });
+
+// R5-L1: after Ctrl-Z and `bg`, popquiz must not read the terminal at all.
+// If libuv's read were still armed, the next key typed into the shell would
+// stop the whole commit again with SIGTTIN ("Stopped (tty input)") until
+// `fg`. Keys go in one at a time, 40 ms apart, as a person types.
+test('R5-L1: after Ctrl-Z and `bg`, typing the next command does not stop the commit again; soft mode commits by itself', { skip }, () => {
+  const t = setup({ mode: 'soft' });
+  const typing = [...'echo TYPED$((40+2))'].flatMap((ch) => [['send', ch], ['sleep', 0.04]]);
+  const out = drive(t, [
+    ['send', `${COMMIT}\r`], ...question(1),
+    ['send', '\x1a'], ['expect', 'Stopped', 10], PROMPT,
+    ['send', 'bg\r'], ...typing, ['send', '\r'], ['expect', 'TYPED42', 10], PROMPT,
+    ['sleep', 2],
+    ...sh('jobs -l'),
+  ]);
+  assert.doesNotMatch(out, /tty input/, 'the commit was stopped by a terminal read');
+  assert.notEqual(git(t.repo, ['rev-parse', 'HEAD'], t.env).trim(), t.head, 'the commit finished by itself');
+  const [e] = readJsonl(join(t.repo, '.popquiz/log.jsonl'));
+  assert.equal(e.reason, 'tty-lost');
+  assert.equal(e.blocked, false);
+});
+
+// R5-L3 (N6): in an orphaned process group (here: `script`, which runs the
+// commit in its own session with no job-control shell) Linux drops the
+// SIGTSTP, so no SIGCONT ever comes. The 1 s fallback must resume the
+// question: raw mode, prompt, reading and the answer timer.
+const hasScript = Boolean(which('script'));
+test('R5-L3: Ctrl-Z where the stop is dropped (orphaned group under `script`): the question resumes after 1 s and the answers commit', { skip: skip || (!hasScript && 'needs util-linux script') }, () => {
+  const t = setup({ mode: 'strict', answerTimeoutSeconds: 10 });
+  const out = drive(t, [
+    ['send', 'script -qec "git commit -q -m quiz" /dev/null\r'], ...question(1),
+    ['send', 'returns the '], ['sleep', 0.3],
+    ['send', '\x1a'], ['sleep', 1.5],
+    ['expect', 'returns the ', 10], // redrawn by the fallback
+    ['send', 'cart unchanged\r'], ...question(2),
+    ['send', 'merges the quantities\r'], ...question(3),
+    ['send', 'calls applyDiscount\r'], PROMPT,
+    ...status('orphan'),
+  ]);
+  assert.doesNotMatch(out, /Stopped/);
+  assert.match(out, /PASS 3\/3/);
+  assert.equal(rc(out, 'orphan'), 0);
+  assert.equal(readJsonl(join(t.repo, '.popquiz/log.jsonl'))[0].questions[0].a, 'returns the cart unchanged');
+  assert.notEqual(git(t.repo, ['rev-parse', 'HEAD'], t.env).trim(), t.head, 'the commit was made');
+});
+
+// R5-L2 in a real terminal: SIGTERM to popquiz mid-question in strict mode
+// blocks, and the message starts on its own line (not after "> ").
+test('R5-L2: SIGTERM to popquiz mid-question in strict mode blocks the commit with a clear message on its own line, and the terminal mode comes back', { skip }, () => {
+  const t = setup({ mode: 'strict' });
+  const out = drive(t, [
+    ['send', 'git commit -q -m quiz\r'], ...question(1),
+    ['signal', 'SIGTERM', 'popquiz-ai run'],
+    ['expect', 'commit blocked', 10], PROMPT,
+    ...status('term'), ...saveMode(t.dir, 'term'),
+  ]);
+  assert.match(out, /\npopquiz: stopped by SIGTERM mid-quiz; commit blocked \(strict mode\)/);
+  assert.equal(rc(out, 'term'), 1);
+  assert.equal(git(t.repo, ['rev-parse', 'HEAD'], t.env).trim(), t.head);
+  assert.match(git(t.repo, ['diff', '--cached', '--name-only'], t.env), /src\/cart\.js/);
+  const [e] = readJsonl(join(t.repo, '.popquiz/log.jsonl'));
+  assert.deepEqual([e.reason, e.signal, e.blocked], ['killed', 'SIGTERM', true]);
+  sameMode(t.dir, 'term');
+});

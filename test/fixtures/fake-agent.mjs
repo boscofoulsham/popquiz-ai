@@ -8,12 +8,23 @@
 //   FAKE_FAIL=1   claude: is_error result, exit 0; codex: exit 1
 //   FAKE_FAIL=2   claude: is_error result, exit 1 (seen from a real CLI with no login)
 //   FAKE_GARBAGE=1  reply with prose instead of JSON
+//   FAKE_KILL_PARENT=SIGTERM  while writing questions, send that signal to
+//                 the parent (popquiz) and wait to be killed in turn
 import { appendFileSync, readFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
 const which = argv[0] === 'exec' ? 'codex' : 'claude';
 const prompt = readFileSync(0, 'utf8');
 if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ bin: which, argv, prompt }) + '\n');
+if (process.env.FAKE_KILL_PARENT && prompt.includes('Write exactly')) {
+  const parent = process.ppid;
+  process.kill(parent, process.env.FAKE_KILL_PARENT);
+  // popquiz kills us when it exits; after a SIGKILL it can't, so leave
+  // once it's gone.
+  setInterval(() => { try { process.kill(parent, 0); } catch { process.exit(1); } }, 100);
+  await new Promise((r) => setTimeout(r, 20000));
+  process.exit(1);
+}
 
 function reply() {
   if (process.env.FAKE_GARBAGE) return 'Sure! Here are some thoughts about your code.';
