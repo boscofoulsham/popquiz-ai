@@ -144,11 +144,54 @@ export function terminalAsker(env = process.env) {
   };
   // libuv used to restore the mode at exit; do the same for any exit path
   // that skips close() (a crash, process.exit elsewhere).
-  process.once('exit', () => { if (input.isRaw) input.setRawMode(false); });
+  const restoreAtExit = () => { if (input.isRaw) input.setRawMode(false); };
+  process.once('exit', restoreAtExit);
+  // SIGTERM/SIGHUP mid-quiz: Node's own handler only resets the terminal
+  // when stderr is the terminal. Exit the way the signal would have
+  // (128 + n), so the exit handler above puts our mode back if the
+  // terminal is still ours.
+  const exitBySignal = (n) => () => process.exit(128 + n);
+  const onTerm = exitBySignal(15);
+  const onHup = exitBySignal(1);
+  process.once('SIGTERM', onTerm);
+  process.once('SIGHUP', onHup);
   const rl = readline.createInterface({ input, output, terminal: true });
   let pending = null;
   let closed = false;
   let typedEver = false;
+  // Ctrl-Z. Raw mode turns ISIG off, so it arrives as a key and readline
+  // handles it. Left to itself, readline stops only this node process (git
+  // and the shell keep waiting, so nothing seems to happen) and on SIGCONT
+  // pauses its input for good, leaving a dead prompt. Instead we do what
+  // the terminal does with ISIG on: put the terminal mode back, stop the
+  // whole foreground job (our process group: we only ask while it is the
+  // foreground group), and on `fg` switch raw mode back on, redraw the
+  // prompt and restart the answer timer. The timer doesn't run while the
+  // job is stopped. After `bg` the terminal isn't ours, and the open
+  // question gives up as tty-lost (strict blocks).
+  let suspended = false;
+  let current = null; // the open question: { stop(), start() }
+  let contFallback = null;
+  const resumeAfterStop = () => {
+    if (!suspended) return;
+    suspended = false;
+    clearTimeout(contFallback);
+    if (closed || !stillOurs()) return;
+    input.setRawMode(true);
+    if (current) { current.start(); rl.prompt(true); }
+  };
+  process.on('SIGCONT', resumeAfterStop);
+  rl.on('SIGTSTP', () => {
+    if (suspended || closed || !stillOurs()) return;
+    suspended = true;
+    current?.stop();
+    input.setRawMode(false);
+    try { process.kill(0, 'SIGTSTP'); } catch { /* can't signal: carry on below */ }
+    // Normally we are stopped by now and SIGCONT resumes us. Linux drops
+    // SIGTSTP for an orphaned process group (no job-control shell to
+    // resume it), so if no SIGCONT comes, carry on as if resumed.
+    contFallback = setTimeout(resumeAfterStop, 1000);
+  });
   rl.on('SIGINT', () => {
     output.write('\npopquiz: aborted, commit cancelled.\n');
     rl.close();
@@ -176,6 +219,7 @@ export function terminalAsker(env = process.env) {
         if (settled) return;
         settled = true;
         pending = null;
+        current = null;
         clearTimeout(timer);
         clearInterval(poll);
         input.off('data', onData);
@@ -183,7 +227,7 @@ export function terminalAsker(env = process.env) {
       };
       const arm = (ms) => {
         clearTimeout(timer);
-        if (ms > 0) timer = setTimeout(() => { ac.abort(); done(null); }, ms);
+        if (ms > 0 && !suspended) timer = setTimeout(() => { ac.abort(); done(null); }, ms);
       };
       const onData = () => { typedEver = true; arm(idleMs); };
       // The terminal can be handed to another job while we wait. Give up
@@ -191,6 +235,7 @@ export function terminalAsker(env = process.env) {
       // ac.abort() here: cancelling the question redraws the line.)
       const poll = setInterval(() => { if (!stillOurs()) done(null); }, FOREGROUND_POLL_MS);
       pending = done;
+      current = { stop: () => clearTimeout(timer), start: () => arm(idleMs) };
       input.on('data', onData);
       arm(!typedEver && firstKeyMs > 0 ? firstKeyMs : idleMs);
       rl.question(prompt, { signal: ac.signal }, (a) => done(a));
@@ -201,6 +246,10 @@ export function terminalAsker(env = process.env) {
       rl.close();
       input.destroy();
       output.destroy();
+      clearTimeout(contFallback);
+      process.off('SIGCONT', resumeAfterStop);
+      process.off('SIGTERM', onTerm);
+      process.off('SIGHUP', onHup);
     },
   };
 }
