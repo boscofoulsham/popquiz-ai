@@ -182,8 +182,12 @@ test('e2e: interactive answers typed into a real terminal', { skip: !hasScript &
   write(p.repo, 'src/cart.js', NEW_CART);
   git(p.repo, ['add', 'src/cart.js'], p.env);
   const before = p.head();
-  const typing = "sleep 1; printf 'it returns the cart\\r'; sleep 0.5; printf 'merges quantities\\r'; sleep 0.5; printf 'applyDiscount\\r'";
-  const out = execFileSync('sh', ['-c', `(${typing}) | script -qec "git commit -m typed" /dev/null`], { cwd: p.repo, env: p.env, encoding: 'utf8', timeout: 20000 });
+  // Type each answer once its question is on screen (not on a timer: on a
+  // loaded machine the first answer could arrive before the first question).
+  const screen = join(tmp('popquiz-e2e-'), 'screen');
+  const typing = "w() { i=0; until grep -q \"$1\" \"$SCREEN\" 2>/dev/null || [ $i -ge 300 ]; do sleep 0.1; i=$((i+1)); done; sleep 0.3; }; "
+    + "w 1/3; printf 'it returns the cart\\r'; w 2/3; printf 'merges quantities\\r'; w 3/3; printf 'applyDiscount\\r'";
+  const out = execFileSync('sh', ['-c', `(${typing}) | script -qfec "git commit -m typed" /dev/null | tee "$SCREEN"`], { cwd: p.repo, env: { ...p.env, SCREEN: screen }, encoding: 'utf8', timeout: 60000 });
   assert.match(out, /PASS 3\/3/);
   assert.notEqual(p.head(), before);
   assert.equal(p.log()[0].questions[1].a, 'merges quantities');
