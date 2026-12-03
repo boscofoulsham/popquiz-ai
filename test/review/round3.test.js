@@ -131,9 +131,11 @@ test('round3: the lefthook `commands:` snippet, pasted as printed under an exist
 
 test('round3 FINDING (low): the lefthook `jobs:` snippet, edited exactly as the output says ("put \\"- \\" before name:"), breaks every commit', { skip: !toolDir('lefthook') && 'lefthook not available' }, () => {
   const { env, repo, out } = lefthookRepo('pre-commit:\n  jobs:\n    - name: lint\n      run: echo LINT-RAN >&2\n');
-  const at = out.findIndex((l) => /^\s*name: popquiz$/.test(l));
+  const at = out.findIndex((l) => /^\s*(- )?name: popquiz$/.test(l));
   assert.ok(at > 0, out.join('\n'));
-  const pasted = [out[at].replace('name:', '- name:'), out[at + 1], out[at + 2]];
+  // Do exactly what the output says: add "- " only if it still asks for that.
+  const edit = /put "- " before name:/.test(out.join('\n'));
+  const pasted = [edit ? out[at].replace('name:', '- name:') : out[at], out[at + 1], out[at + 2]];
   write(repo, 'lefthook.yml', readFileSync(join(repo, 'lefthook.yml'), 'utf8') + pasted.join('\n') + '\n');
   const r = commitSync(repo, { ...env, POPQUIZ_ANSWERS: ANSWERS });
   // Observed with lefthook 2.2.4: "Error: yaml: line 2: did not find expected

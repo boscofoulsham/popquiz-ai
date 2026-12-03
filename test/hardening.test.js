@@ -326,13 +326,36 @@ test('R2-M2/M4: the printed pre-commit and lefthook snippets parse as YAML and c
   const pc = parse(`repos:\n${preCommitSnippet().replace(/^ {2}/gm, '')}\n`);
   assert.equal(pc.repos[0].hooks[0].entry, `sh -c '${runner()}'`);
   const lines = lefthookSnippet().split('\n');
-  const n = lines.findIndex((l) => /^\s*name: popquiz/.test(l));
-  const jobs = parse(`pre-commit:\n  jobs:\n    - ${lines[n].trim()}\n      ${lines[n + 1].trim()}\n      ${lines[n + 2].trim()}\n`);
+  // Pasted exactly as printed, under an existing jobs: list.
+  const n = lines.findIndex((l) => /^ {4}- name: popquiz$/.test(l));
+  const jobs = parse(`pre-commit:\n  jobs:\n${lines.slice(n, n + 3).join('\n')}\n`);
   assert.equal(jobs['pre-commit'].jobs[0].run, runner());
   assert.equal(jobs['pre-commit'].jobs[0].interactive, true);
   const c = lines.findIndex((l) => /^\s*popquiz:$/.test(l));
   const cmds = parse(`pre-commit:\n  commands:\n${lines.slice(c, c + 3).join('\n')}\n`);
   assert.equal(cmds['pre-commit'].commands.popquiz.run, runner());
+});
+
+test('R3-L1: the lefthook snippet follows the config\'s own indentation and pastes as printed', { skip: !hasPyYaml && 'python3 + PyYAML not available' }, () => {
+  const parse = (y) => {
+    const r = spawnSync('python3', ['-I', '-c', 'import sys, yaml, json; print(json.dumps(yaml.safe_load(sys.stdin)))'], { input: y, encoding: 'utf8' });
+    assert.equal(r.status, 0, `${r.stderr}\n${y}`);
+    return JSON.parse(r.stdout);
+  };
+  const cases = [
+    ['pre-commit:\n  jobs:\n  - name: lint\n    run: echo lint\n', 'jobs'],
+    ['pre-commit:\n    jobs:\n        - name: lint\n          run: echo lint\n', 'jobs'],
+    ['pre-commit:\n  parallel: true\n  commands:\n      lint:\n          run: echo lint\n', 'commands'],
+  ];
+  for (const [yml, kind] of cases) {
+    const lines = lefthookSnippet(undefined, yml).split('\n');
+    const at = kind === 'jobs' ? lines.findIndex((l) => /^ *- name: popquiz$/.test(l)) : lines.findIndex((l) => /^ *popquiz:$/.test(l));
+    const doc = parse(yml + lines.slice(at, at + 3).join('\n') + '\n')['pre-commit'][kind];
+    const entry = kind === 'jobs' ? doc[1] : doc.popquiz;
+    assert.equal(entry.run, runner(), yml);
+    assert.equal(entry.interactive, true, yml);
+    assert.ok(kind === 'jobs' ? doc[0].name === 'lint' : doc.lint, yml);
+  }
 });
 
 test('R2-L5: a hook that merely mentions popquiz-ai is not mistaken for one that runs it', () => {

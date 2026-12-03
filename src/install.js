@@ -111,18 +111,51 @@ export function preCommitSnippet(version = VERSION) {
 }
 
 // For a lefthook config that already has a pre-commit section: both the
-// `commands:` map form and the lefthook 1.10+ `jobs:` list form, with the run
-// value single-quoted so the YAML stays valid when pasted.
-export function lefthookSnippet(version = VERSION) {
+// `commands:` map form and the lefthook 1.10+ `jobs:` list form, ready to
+// paste as printed (no editing), with the run value single-quoted so the
+// YAML stays valid. The indentation follows the existing config when it has
+// a jobs:/commands: entry under pre-commit:, else lefthook's own style.
+export function lefthookSnippet(version = VERSION, existing = '') {
   const run = `'${runner(version)}'`;
-  return `If your pre-commit: section uses jobs: (lefthook 1.10+), add one list item (put "- " before name:):
-      name: popquiz
-      run: ${run}
-      interactive: true
-If it uses commands:, add:
-    popquiz:
-      run: ${run}
-      interactive: true`;
+  const job = lefthookIndent(existing, 'jobs') || { lead: '    ', step: 2 };
+  const cmd = lefthookIndent(existing, 'commands') || { lead: '    ', step: 2 };
+  const jobBody = ' '.repeat(job.lead.length + 2);
+  const cmdBody = ' '.repeat(cmd.lead.length + cmd.step);
+  return `If your pre-commit: section uses jobs: (lefthook 1.10+), paste this item into the list as is:
+${job.lead}- name: popquiz
+${jobBody}run: ${run}
+${jobBody}interactive: true
+If it uses commands:, paste this under commands: as is:
+${cmd.lead}popquiz:
+${cmdBody}run: ${run}
+${cmdBody}interactive: true`;
+}
+
+// The indentation of the first entry under `pre-commit:` -> `<key>:` in a
+// lefthook YAML file: { lead, step } where lead is the spaces before the
+// entry ("- " for a list item excluded) and step is how much deeper it sits
+// than <key>:. null when there is no such entry.
+function lefthookIndent(yml, key) {
+  const lines = yml.split(/\r?\n/);
+  const top = lines.findIndex((l) => /^pre-commit\s*:\s*(#.*)?$/.test(l));
+  if (top < 0) return null;
+  const ind = (l) => l.match(/^ */)[0].length;
+  const blank = (l) => /^\s*(#.*)?$/.test(l);
+  let k = -1;
+  for (let i = top + 1; i < lines.length && (blank(lines[i]) || ind(lines[i]) > 0); i++) {
+    if (new RegExp(`^ +${key}\\s*:\\s*(#.*)?$`).test(lines[i])) { k = i; break; }
+  }
+  if (k < 0) return null;
+  const base = ind(lines[k]);
+  for (let i = k + 1; i < lines.length; i++) {
+    const l = lines[i];
+    if (blank(l)) continue;
+    const n = ind(l);
+    const item = /^ *- /.test(l);
+    if (n > base || (key === 'jobs' && n === base && item)) return { lead: ' '.repeat(n), step: n - base || 2 };
+    return null;
+  }
+  return null;
 }
 
 // "Already runs popquiz": the hook calls `popquiz-ai ... run`, not just
@@ -272,7 +305,7 @@ function planHook(root, manager, env, { sharedHooks }) {
       });
       notes.push('Run `npx lefthook install` if lefthook is not installed in this clone yet.');
     } else {
-      notes.push(`${manager.file} already has a pre-commit section (or isn't YAML), so it was left alone. Add popquiz to it yourself.\n${lefthookSnippet()}`);
+      notes.push(`${manager.file} already has a pre-commit section (or isn't YAML), so it was left alone. Add popquiz to it yourself.\n${lefthookSnippet(VERSION, cur)}`);
     }
   }
   return { steps, notes };

@@ -170,10 +170,10 @@ test('round2 FINDING: the lefthook command init prints (for a config that alread
   const r = cli(['init', '--provider', 'none'], repo, env);
   assert.equal(r.status, 0, r.stderr);
   const lines = r.stdout.split('\n');
-  const at = lines.findIndex((l) => /^\s*name: popquiz/.test(l));
+  const at = lines.findIndex((l) => /^\s*(- )?name: popquiz/.test(l));
   assert.ok(at >= 0, r.stdout);
   // Paste it as told, as one more job under pre-commit (lefthook 2 `jobs:` list).
-  const job = lines.slice(at, at + 3).map((l) => l.trim());
+  const job = lines.slice(at, at + 3).map((l) => l.trim().replace(/^- /, ''));
   const pasted = `pre-commit:\n  jobs:\n    - ${job[0]}\n      ${job[1]}\n      ${job[2]}\n`;
   const p = spawnSync('python3', ['-I', '-c', 'import sys, yaml; yaml.safe_load(sys.stdin)'], { input: pasted, encoding: 'utf8' });
   // Observed with lefthook 2.2.4: "yaml: mapping values are not allowed in this
