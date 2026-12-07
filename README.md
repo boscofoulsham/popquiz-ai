@@ -4,6 +4,8 @@ A git pre-commit hook that asks you 3 short questions about your staged diff bef
 
 Coding agents write more code than most of us read. Then it gets committed, and nobody on the team can say what it does: "comprehension debt". People keep asking how to deal with it ([Ask HN: How to deal with shipping AI-written code you don't understand?](https://news.ycombinator.com/item?id=50151036), [After two years of vibecoding, I'm back to writing by hand](https://news.ycombinator.com/item?id=46765460)), and someone has already shown a quiz hook for it, with no public repo ([Show HN: Sphinx – A hook that quizzes you on your AI's code before shipping](https://news.ycombinator.com/item?id=50137950)). This is an open one you can install in one line.
 
+**Want to try it?** Follow the [Quick start](#quick-start-about-5-minutes).
+
 <!-- demo.gif: record with vhs demo.tape -->
 
 ```text
@@ -34,7 +36,104 @@ week       quizzes  pass rate
 
 That run used the built-in questions (no LLM), so it's reproducible: `sh demo/setup.sh` builds the same repo. If you choose a provider (`--provider claude`, `codex`, `anthropic` or `openai`), the model writes the questions from your diff and grades your answers against it.
 
-## Quickstart
+## Quick start (about 5 minutes)
+
+You need [Node.js 22 or newer](https://nodejs.org/en/download) and [git](https://git-scm.com/downloads). No API key and no account. The quick start uses the built-in questions, so nothing is sent anywhere.
+
+### 1. Get the code
+
+```sh
+git clone https://github.com/boscofoulsham/popquiz-ai.git
+cd popquiz-ai
+node bin/popquiz-ai.js --version
+```
+
+You should see `0.1.0`. There is nothing to install: popquiz has no dependencies, so no `npm install` is needed.
+
+### 2. Make a practice repo
+
+```sh
+cd "$(sh demo/setup.sh)"
+node_modules/.bin/popquiz-ai init --provider none
+```
+
+The first command builds a throwaway repo in your temp folder, with one change already staged, and moves you into it. The second installs the hook there. Real output (excerpt):
+
+```text
+popquiz: installing into /tmp/popquiz-demo.ILRszL (plain git hook)
+  - write .git/hooks/pre-commit
+  - write .popquiz.json (mode: soft, suggested provider: none)
+  - choose provider none for this clone (git config --local popquiz.provider none)
+
+Done. Commit as usual (mode: soft). Commits with fewer than 10 changed lines are skipped (minLines in .popquiz.json).
+```
+
+### 3. Try it
+
+Use a normal terminal window. Do not run this from inside a Claude Code session: popquiz sees the agent and skips the quiz (see Limits).
+
+```sh
+git commit -m 'merge duplicate cart items, add coupons'
+```
+
+Answer each question in your own words and press Enter. Press Enter on its own to skip one. You need 2 of 3. Real output from this repo:
+
+```text
+popquiz: 3 questions about what you're committing (+12/-3 in 1 file). Press Enter (or type skip) to skip one.
+
+1/3  What happens in `addItem` if `item` is null or missing? (src/cart.js:5)
+> it returns the cart unchanged
+
+2/3  Explain the change to `total` in src/cart.js. What does it do now that it didn't before?
+> total now takes a coupon
+
+3/3  Explain the change to `addItem` in src/cart.js. What does it do now that it didn't before?
+> 
+
+PASS 2/3  2/3 answered. No LLM checked them, so any answer counts.
+```
+
+### 4. See your results
+
+```sh
+node_modules/.bin/popquiz-ai stats
+```
+
+```text
+quizzes: 1   passed: 1   failed: 0   skipped by you: 0   blocked: 0
+pass rate: 100%
+```
+
+### 5. Optional: let Claude write and grade the questions
+
+You need the [Claude Code CLI](https://code.claude.com/docs/en/overview), logged in. Check it first with `echo hi | claude -p`. Then, in the practice repo:
+
+```sh
+node_modules/.bin/popquiz-ai init --provider claude
+```
+
+From then on your staged diff and your answers go to Claude through that CLI, and nowhere else. You can also use `codex`, or an API key (`anthropic` with `ANTHROPIC_API_KEY`, `openai` with `OPENAI_API_KEY`). See [Where your code goes](#where-your-code-goes).
+
+### 6. Use it in your own repo, or remove it
+
+To use it for real, follow [Install in your own repo](#install-in-your-own-repo). To remove it from the practice repo:
+
+```sh
+node_modules/.bin/popquiz-ai uninstall
+```
+
+### If something goes wrong
+
+| What you see | Why | Fix |
+| --- | --- | --- |
+| `popquiz: skipped (a coding agent is committing).` | You committed from inside a Claude Code session. | Run `git commit` in a normal terminal window. |
+| `popquiz: not inside a git repository` | You ran `init` outside a repo. | `cd` into the practice repo (step 2), or run `git init`. |
+| `node: command not found`, or a syntax or version error | Node is missing or older than 22. | Install [Node.js 22 or newer](https://nodejs.org/en/download), then check with `node -v`. |
+| No questions appear and the commit goes straight through | The change is under 10 lines, you used `--no-verify`, or there is no terminal (a GUI or IDE commit button). | Use the practice repo and `git commit` in a terminal. The skip reason is logged in `.popquiz/log.jsonl`. |
+| `claude` fails, or you get built-in questions after choosing `claude` | The CLI is missing or not logged in. | Run `echo hi \| claude -p` and log in if it asks. |
+| `popquiz: unknown command` | Typo in the command. | Run `node bin/popquiz-ai.js --help` for the list. |
+
+## Install in your own repo
 
 ```sh
 cd your-repo
