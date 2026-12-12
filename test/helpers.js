@@ -25,13 +25,18 @@ export const BIN = join(ROOT, 'bin', 'popquiz-ai.js');
 export const FIXTURES = join(ROOT, 'test', 'fixtures');
 
 // An environment with no real agent CLIs and no API keys: PATH holds only
-// git's directory, a private bin dir (for fakes) and a `node` link.
+// a private bin dir (for fakes, a `node` link and a `git` wrapper), /usr/bin
+// and /bin. git goes in as a wrapper rather than by adding its directory:
+// on macOS that is often /opt/homebrew/bin or /usr/local/bin, which also
+// hold npx, node and any agent CLIs the tests assume are absent.
 export function cleanEnv(extra = {}) {
   const bin = tmp('popquiz-bin-');
   symlinkSync(process.execPath, join(bin, 'node'));
   const gitPath = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\nexec "${gitPath}" "$@"\n`);
+  chmodSync(join(bin, 'git'), 0o755);
   const env = {
-    PATH: [bin, dirname(gitPath), '/usr/bin', '/bin'].join(':'),
+    PATH: [bin, '/usr/bin', '/bin'].join(':'),
     HOME: tmp('popquiz-home-'),
     GIT_CONFIG_NOSYSTEM: '1',
     GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@example.com',

@@ -195,6 +195,10 @@ test('e2e: interactive answers typed into a real terminal', { skip: !hasScript &
 
 test('e2e: if popquiz cannot run at all (no local install, no npx), the commit still goes through', () => {
   const { env } = cleanEnv(); // PATH has git and node, but no npx and no popquiz-ai
+  for (const tool of ['npx', 'popquiz-ai']) {
+    const found = spawnSync('sh', ['-c', `command -v ${tool}`], { env, encoding: 'utf8' });
+    assert.notEqual(found.status, 0, `test setup: ${tool} must not be on PATH, found ${found.stdout.trim()}`);
+  }
   const repo = makeRepo(env);
   assert.equal(cli(['init', '--mode', 'strict', '--provider', 'none'], repo, env).status, 0);
   write(repo, 'src/cart.js', NEW_CART);

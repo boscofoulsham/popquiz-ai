@@ -202,7 +202,8 @@ test('review: commits during an interactive rebase (edit + amend) are skipped, e
   write(p.repo, 'README.md', 'x\n');
   git(p.repo, ['add', 'README.md'], p.env);
   git(p.repo, ['commit', '-q', '--no-verify', '-m', 'readme'], p.env);
-  const env = { ...p.env, GIT_SEQUENCE_EDITOR: "sed -i '1s/^pick/edit/'", GIT_EDITOR: 'true' };
+  // sed -i.bak (suffix attached) works with both GNU and BSD (macOS) sed.
+  const env = { ...p.env, GIT_SEQUENCE_EDITOR: "sed -i.bak '1s/^pick/edit/'", GIT_EDITOR: 'true' };
   git(p.repo, ['rebase', '-i', 'HEAD~2'], env);
   write(p.repo, 'src/cart.js', BASE_CART + Array.from({ length: 20 }, (_, i) => `// line ${i}`).join('\n') + '\n');
   git(p.repo, ['add', 'src/cart.js'], env);
