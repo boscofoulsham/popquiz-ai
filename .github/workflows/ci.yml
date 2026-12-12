@@ -19,3 +19,11 @@ jobs:
           node-version: ${{ matrix.node }}
       - run: git --version
       - run: npm test
+      - name: macOS diag (temporary)
+        if: runner.os == 'macOS'
+        run: |
+          command -v git npx node; ls -l "$(command -v git)"
+          ps -o tpgid=,pgid= -p $$
+          script -q /dev/null sh -c 'trap "" TTOU TTIN; g=$(stty -g </dev/tty); stty -brkint -icrnl -inpck -istrip -ixon cs8 -echo -icanon -iexten -isig min 1 time 0 </dev/tty && echo RAW_OK; stty "$g" </dev/tty && echo RESTORE_OK; ps -o tpgid=,pgid= -p $$' </dev/null
+          node --input-type=module -e "import('./src/io.js').then(m => console.log('inForeground', m.inForeground()))"
+          script -q /dev/null node --input-type=module -e "import('./src/io.js').then(m => console.log('inForeground-pty', m.inForeground()))" </dev/null
